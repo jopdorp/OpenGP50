@@ -248,6 +248,11 @@ static void spi1_block(void) {
 
 /* Poll: when all 4 channels finished a block, arm the other half and pass the finished input
  * half straight to the finished output half (it plays one block later). Returns 1 per block. */
+#ifdef GP50_BOARD
+#define GUITAR(i) ((int32_t)inL[i])                           /* stock V1.0.5 plays the ES7243 left input at unity */
+#else
+#define GUITAR(i) (((int32_t)inL[i] >> 1) - ((int32_t)inR[i] >> 1))
+#endif
 #define LEVEL_GLIDE 4096                                       /* Q16 level per block */
 static int audio_poll(void) {
     ST[18] = REG(ADMA + 0x1C);
@@ -282,7 +287,7 @@ static int audio_poll(void) {
         int32_t blk[64], bl[64], br[64];
         uint32_t t0 = REG(0xE0001004u);                        /* DWT cycle counter */
         for (int i = 0; i < 64; i++) {
-            int32_t m = ((int32_t)inL[i] >> 1) - ((int32_t)inR[i] >> 1);
+            int32_t m = GUITAR(i);
             uint32_t a = m < 0 ? (uint32_t)-m : (uint32_t)m;
             if (a > peak) peak = a;
             blk[i] = m;
@@ -319,7 +324,7 @@ static int audio_poll(void) {
         if (REG(ADMA + 0x04) & 0xFu) ST[31]++;                 /* next block already done: too slow */
 #else
         for (int i = 0; i < 64; i++) {
-            int32_t m = ((int32_t)inL[i] >> 1) - ((int32_t)inR[i] >> 1);
+            int32_t m = GUITAR(i);
             uint32_t a = m < 0 ? (uint32_t)-m : (uint32_t)m;
             if (a > peak) peak = a;
             m = (int32_t)(((int64_t)m * g) >> 16);
