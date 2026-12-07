@@ -289,6 +289,9 @@ static void handle(const uint8_t *p, uint32_t n) {
                                        (uint8_t)(GP5_PLATFORM_VERSION >> 16), (uint8_t)(GP5_PLATFORM_VERSION >> 24) };
         send_frame(r, sizeof r);
         ST[7]++;
+#if defined(GP50_BOARD) && defined(AUDIO_PASSTHROUGH)
+        if (ST[7] == 1 && gp50_codec_nacks) gp5_log("audio codec NACK=%03x", gp50_codec_nacks);
+#endif
 #ifdef GP5_FW_ID
         {   static int told;                  /* once: what runs here (it reaches the control processor's log) */
             if (!told) {
@@ -352,8 +355,9 @@ void resp_main(void) {
     ST[13] = 0;
     ST[17] = 0;
     ST[18] = 0;
+    audio_init();
     int codecs_ready = gp50_codecs_init();
-    if (codecs_ready) audio_init();
+    if (!codecs_ready) REG(AIF) = 0;
 #else
 #ifdef AUDIO_SPI1
     spi1_init();

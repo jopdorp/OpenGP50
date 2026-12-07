@@ -11,7 +11,7 @@ Needs `pip install unicorn`. Timing is not modelled: use GP5_CYCLES_* on the ped
 import argparse, math, struct, sys
 from pathlib import Path
 try:
-    from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE
+    from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_HOOK_BLOCK
     from unicorn.arm_const import UC_ARM_REG_PC, UC_ARM_REG_SP
 except ImportError:
     sys.exit("dsp_emu_check needs the Unicorn emulator: pip install unicorn")
@@ -41,9 +41,11 @@ def main():
     codecs = ap.add_mutually_exclusive_group()
     codecs.add_argument("--codec-nack", action="store_true", help="simulate both GP-50 codecs missing")
     codecs.add_argument("--codec-26-nack", action="store_true", help="simulate NACKs from GP-50 wire address 0x26")
+    codecs.add_argument("--codec-26-ready", type=float, metavar="MS",
+                        help="cold boot: 0x26 NACKs for the first MS ms of DSP time (192 MHz, about 2 bytes per instruction)")
     a = ap.parse_args()
     image = Path(a.image).read_bytes()
-    if (a.codec_nack or a.codec_26_nack) and not a.gp50_raw:
+    if (a.codec_nack or a.codec_26_nack or a.codec_26_ready is not None) and not a.gp50_raw:
         ap.error("codec NACK fixtures require --gp50-raw")
     if a.gp50_raw:
         if len(image) != 0xB874 or image[8:12] != b"V105" or gp5tool.check_dsp(image):
@@ -63,6 +65,7 @@ def main():
     rx, tx = bytearray(), bytearray()
     codec_frames = []
     codec_pins, codec_message, codec_bits, codec_value = 0, None, 0, 0
+    code_bytes = [0]
 
     def reg(addr):
         return struct.unpack("<I", mu.mem_read(addr, 4))[0]
@@ -73,7 +76,8 @@ def main():
         elif addr == ADMA + 0x00: mu.mem_write(addr, struct.pack("<I", 1))
         elif addr == ADMA + 0x04: mu.mem_write(addr, struct.pack("<I", 0xF))
         elif a.gp50_raw and addr == CODEC_IN:
-            nack = a.codec_nack or (a.codec_26_nack and codec_message and codec_message[0] == 0x26)
+            cold = a.codec_26_ready is not None and code_bytes[0] / 2 / 192e3 < a.codec_26_ready
+            nack = a.codec_nack or ((a.codec_26_nack or cold) and codec_message and codec_message[0] == 0x26)
             mu.mem_write(addr, struct.pack("<I", SDA if nack else 0))
 
     def wr(mu, acc, addr, size, val, _):
@@ -119,7 +123,12 @@ def main():
         nonlocal ok; ok &= bool(cond); print(f"  {'ok ' if cond else 'FAIL'} {name} {info}")
 
     tone = [int(0.5 * 2 ** 31 * math.sin(2 * math.pi * 440 * i / 44100)) for i in range(128)]
+    if a.codec_26_ready is not None:
+        mu.hook_add(UC_HOOK_BLOCK, lambda _mu, _addr, size, _d: code_bytes.__setitem__(0, code_bytes[0] + size))
     run(3_000_000)                                   # start-up clears the audio buffers: load the tone after it
+    for _ in range(200):                             # codec retries take up to a second
+        if st(1): break
+        run(3_000_000)
     mu.mem_write(IN_A, struct.pack("<128i", *tone)); mu.mem_write(IN_B, struct.pack("<128i", *[0] * 128))
     check("starts without a fault", st(3) == 0, hex(st(3)) if st(3) else "")
     if a.gp50_raw:
@@ -140,10 +149,11 @@ def main():
         if a.gp50_raw:
             check("selects the internal GP-50 audio clock", (reg(0x4000E020) & 0xE) == 0xA)
             if a.codec_26_nack:
-                check("configures the responding codec", codec_frames == ["26"] * 9 + ["101310"],
-                      " ".join(codec_frames))
+                check("configures the responding codec", codec_frames[-10:] == ["26"] * 9 + ["101310"],
+                      f"after {len(codec_frames) // 10 - 1} retries")
             else:
-                check("configures both codecs", codec_frames == CODEC_WRITES.split(), " ".join(codec_frames))
+                check("configures both codecs", codec_frames[-10:] == CODEC_WRITES.split(),
+                      f"after {len(codec_frames) // 10 - 1} retries")
             check("routes all four DMA channels to GP-50 FIFOs",
                   [reg(ADMA + offset) for offset in (0x148, 0x168, 0x10C, 0x12C)] ==
                   [0x5000000C, 0x50000010, 0x50000014, 0x50000018])

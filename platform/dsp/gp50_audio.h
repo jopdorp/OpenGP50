@@ -82,7 +82,7 @@ static int codec_byte(uint8_t value)
 
 static unsigned gp50_codec_nacks;
 
-static int gp50_codecs_init(void)
+static unsigned gp50_codecs_write(void)
 {
     static const uint8_t writes[][3] = {
         {0x26, 0x00, 0x01}, {0x26, 0x06, 0x00}, {0x26, 0x05, 0x1b},
@@ -90,11 +90,6 @@ static int gp50_codecs_init(void)
         {0x26, 0x0d, 0xa0}, {0x26, 0x08, 0x11}, {0x26, 0x05, 0x13},
         {0x10, 0x13, 0x10},
     };
-    CODEC_OE |= CODEC_SCL;
-    CODEC_OE |= CODEC_SDA;
-    CODEC_SET = CODEC_SCL;
-    codec_delay(480);
-    CODEC_SET = CODEC_SDA;
     unsigned nacks = 0;
     for (unsigned i = 0; i < sizeof writes / sizeof writes[0]; ++i) {
         CODEC_SET = CODEC_SCL;
@@ -113,7 +108,24 @@ static int gp50_codecs_init(void)
         CODEC_SET = CODEC_SDA;
         if (!ok) nacks |= 1u << i;
     }
+    return nacks;
+}
+
+static int gp50_codecs_init(void)
+{
+    CODEC_OE |= CODEC_SCL;
+    CODEC_OE |= CODEC_SDA;
+    CODEC_SET = CODEC_SCL;
+    codec_delay(480);
+    CODEC_SET = CODEC_SDA;
+    /* The DSP starts together with the analog rail, and the ES7243 at 0x26 ignores
+     * I2C until it is powered and sees MCLK: repeat the sequence for about a second. */
+    unsigned nacks = gp50_codecs_write();
+    for (unsigned attempt = 0; nacks && attempt < 50; ++attempt) {
+        gp50_delay(1000000);
+        nacks = gp50_codecs_write();
+    }
     gp50_codec_nacks = nacks;
     /* Stock runs audio when the 0x26 device is absent and 0x10 responds. */
-    return nacks != (1u << (sizeof writes / sizeof writes[0])) - 1u;
+    return nacks != 0x3ffu;
 }
