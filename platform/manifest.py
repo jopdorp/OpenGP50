@@ -11,7 +11,7 @@ The metadata block is "GP5META1", a u32 length, the manifest as compact JSON (wi
 it), a NUL, padded to 4 bytes, then the CRC-32 of the JSON. Launchpad, the web flasher and gp5tool find it by its
 magic, so a .bin says what it is before it is flashed.
 """
-import json, re, struct, sys, zlib
+import json, os, re, struct, sys, zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -163,8 +163,8 @@ def flags(m, folder=None):
 
 
 def on_gp50(m):
-    """The GP-50 has no audio link (so no USB audio) and no Bluetooth yet (platform/board/gp50.h)."""
-    return dict(m, usb_audio=False, bluetooth=False)
+    """The GP-50 has no Bluetooth yet, and USB audio only in bench builds (GP50_USB_AUDIO=1, platform/board/gp50.h)."""
+    return dict(m, usb_audio=m["usb_audio"] if os.environ.get("GP50_USB_AUDIO") == "1" else False, bluetooth=False)
 
 
 def meta_block(m):
