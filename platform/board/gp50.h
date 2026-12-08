@@ -50,10 +50,11 @@
  *  DSP program section 0x63           0xB874 bytes, XIP from 0x4400             dump; longer sections guessed
  *  Looper RAM                         0x29000000, 882,048 B used by stock        dump; physical size unknown
  *  USB                                stock 84EF:018A, loader 84EF:018B          measured
- *  Audio link, control SPI slave      A20..A23 (mux 0x400100F0 = 0x1812....),   guessed (as GP-5; stock drives A22
- *                                     A23 chip select, DMA 0x4000D000 ch 4/5     as GPIO until its UI is up)
- *  Audio link, DSP SPI1 + DMA0        0x4000C000 = 0xCC110 / 0x3EA, ch 0/1      dump (runtime trace, as GP-5)
- *  Audio link, DSP SPI1 pins          in the mux values of gp50_audio.h          dump; which pins not decoded
+ *  Audio link, control SPI slave      A20..A23 (mux 0x400100F0 = 0x1812....),   dump (0x4945a -> SDK pin set 0x62a8c
+ *                                     A23 chip select, DMA 0x4000D000 ch 4/5     option 1); measured (USB audio plays)
+ *  Audio link, DSP SPI1 + DMA0        0x4000C000 = 0xCC110 / 0x3EA, ch 0/1      dump (runtime trace), measured
+ *  Audio link, DSP SPI1 pins          the boot mux of gp50_audio.h (stock adds  dump (stock DSP runtime trace);
+ *                                     none for SPI1)                            measured (0 exchanges lost)
  *  Audio clock at 48 kHz              same two clock words as the GP-5           dump (0x785c); 44.1 measured
  *  Control low RAM 0x20000000..2FFF   free for .lowram (log, store)              guessed (same chip as the GP-5)
  *  Control flash chip, erase suspend  hal/flash.c 1.1 suspends erases            guessed (JEDEC id unread)
@@ -114,8 +115,7 @@
 #define BOARD_RAW_TOOLS 0
 #endif
 
-/* Audio link (USB audio, tuner): not built for the GP-50 yet (platform/manifest.py on_gp50). Control-side SPI slave
- * pins guessed as the GP-5's (table above); the DSP side (SPI1 pins in gp50_audio.h's mux) is the stock's. */
+/* Audio link: USB audio in bench builds only (GP50_USB_AUDIO=1, platform/manifest.py on_gp50). The pins are stock's. */
 #define BOARD_LINK_MUX_REG  0x400100F0u
 #define BOARD_LINK_MUX_MASK 0xFFFF0000u
 #define BOARD_LINK_MUX      0x18120000u
