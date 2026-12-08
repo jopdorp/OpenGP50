@@ -76,7 +76,7 @@ if [ "$(uname -s)" = Linux ] && "$AS" --version >/dev/null 2>&1; then
 elif command -v docker >/dev/null 2>&1; then
   if [[ "$FWDIR" == "$PWD"/* ]]; then MNT=(); CFW=/work/${FWDIR#"$PWD"/}       # inside this tree
   else MNT=(-v "$FWDIR":/fw); CFW=/fw; fi                                      # elsewhere: mount it too
-  docker run --rm --platform linux/386 -e GP50_BOARD="$GP50" -e GP5_NDS32_OUT="$CTL_TMP" \
+  docker run --rm --platform linux/386 -e GP50_BOARD="$GP50" -e GP50_DAC_OFF="${GP50_DAC_OFF:-}" -e GP5_NDS32_OUT="$CTL_TMP" \
     -e GP5_FIRMWARE_DIR="$CFW" -e GP5_DEBUG_PEEK="${GP5_DEBUG_PEEK:-}" -e GP5_BT_TRACE="${GP5_BT_TRACE:-}" -e GP5_USB_REC_RAMP="${GP5_USB_REC_RAMP:-}" -e GP5_USB_TRACE="${GP5_USB_TRACE:-}" -e GP5_USB_DIAG="${GP5_USB_DIAG:-}" -v "$PWD":/work ${MNT[@]+"${MNT[@]}"} debian:bookworm-slim \
       bash /work/platform/nds32/build.sh
 else

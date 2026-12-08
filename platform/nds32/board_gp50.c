@@ -68,6 +68,15 @@ void board_init(void)
     gp5_reg_bits_set(GP5_GPIO_A_OE, BOARD_LCD_PORT_A_PINS);
     gp5_reg_bits_set(GP5_GPIO_A_OUT, BOARD_LCD_DC);
     gp5_reg_bits_set(GP5_GPIO_A_OUT, BOARD_LCD_CS);
+#ifdef GP50_DAC_OFF
+    /* Bench build (E27, noisy main out): stock board init turns the control chip's own DACs off ("DAC0 DACX All
+     * Disable"). Its clock init, like hal/clock.c, has already switched every module clock on and written this
+     * block's 0x4002E05C (VMID); the write waits for those gates all the same. */
+    if (gp5_reg_get(0x40021030u) == 0xFFFFFFFFu) {
+        *(volatile uint16_t *)0x4002E05Cu &= (uint16_t)~0x000Bu;
+        *(volatile uint16_t *)0x4002E068u &= (uint16_t)~0x0001u;
+    }
+#endif
 }
 
 /* V1.0.5 0x4851e. Shift the high output byte first and receive the low input

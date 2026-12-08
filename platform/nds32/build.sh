@@ -25,6 +25,7 @@ if [ "${GP50_BOARD:-0}" = 1 ]; then
   LF="-Wl,--mno-ex9"
   BOARD="$APP/board_gp50.c"
 fi
+if [ -n "${GP50_DAC_OFF:-}" ]; then CF="$CF -DGP50_DAC_OFF"; fi        # GP-50 bench build: the control chip's DACs off, as stock
 if [ -n "${GP5_DEBUG_PEEK:-}" ]; then CF="$CF -DGP5_DEBUG_PEEK"; fi     # debug builds: 7E 0A / 7E 0B read registers over USB
 if [ -n "${GP5_BT_TRACE:-}" ]; then CF="$CF -DGP5_BT_TRACE"; fi
 if [ -n "${GP5_USB_TRACE:-}" ]; then CF="$CF -DGP5_USB_TRACE"; fi
