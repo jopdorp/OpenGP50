@@ -23,7 +23,7 @@
  *  Battery power latch                not found; SAVE+GLOBAL hold power today   guessed (E27: see board_gp50.c)
  *  Run outputs                        shift out 0x3f18 cold, 0x3f9a at Run      dump (0x27d7c)
  *    bit 1 DSP side, 3 through DSP, 7 analog power, 4 mute                  dump strings; bit 4 guessed
- *  A22                                output low, pull-up and pull-down on      dump (board init); effect guessed
+ *  A22                                DSP boot select, high (low: resident)     dump (loader 0x49a6, 0x5146); measured
  *  Ring LEDs                          shift out 8..13 (R 8/11, B 9/12, G 10/13) dump bits; colour order and
  *                                                                               active-low guessed (cold 0x3f)
  *  Control-DSP link                   control UART0 A0/A1, DSP UART1, 460800    measured

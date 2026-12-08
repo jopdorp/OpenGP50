@@ -38,10 +38,11 @@ __attribute__((weak)) void fw_gp50_button(unsigned button, int down) { (void)but
 
 void board_init(void)
 {
-    /* V1.0.5 board init drives A22 low before enabling the Run outputs. */
+    /* A22 is the DSP's boot select: low at a DSP reset starts its resident updater. The loader drives it low for
+     * an update and high before it starts the app; V1.0.5 keeps that level. */
     const uint32_t a22 = GP5_PIN(22);
     gp5_gpio_a_digital(22);
-    gp5_reg_bits_clear(GP5_GPIO_A_OUT, a22);
+    gp5_reg_bits_set(GP5_GPIO_A_OUT, a22);
     gp5_reg_bits_clear(GP5_GPIO_A_IE, a22);
     gp5_reg_bits_set(GP5_GPIO_A_PU, a22);
     gp5_reg_bits_set(GP5_GPIO_A_PD, a22);
