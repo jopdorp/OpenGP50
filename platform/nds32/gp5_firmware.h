@@ -58,9 +58,11 @@ void fw_dsp_ready(void);
 int fw_take(uint32_t *id, uint32_t *value);
 /* (1.1) A frame for the DSP's fw_command, sent as soon as the link is free, one a main-loop pass, without the
  * settings' 20 ms pacing: payload [cmd u16 0x7F10..][len u16][fields], at most 400 bytes; return its length, 0 for
- * none. The DSP's reply (gp5_reply), or nothing (n = 0) for a plain acknowledgement, comes to fw_frame_reply. */
+ * none. Its outcome comes to fw_frame_reply: ok 1 with the DSP's reply (gp5_reply) or n = 0 for a plain
+ * acknowledgement, ok 0 when it went unanswered (send it again). The DSP reads its serial line between audio blocks
+ * and holds ~16 bytes meanwhile: a longer frame that arrives while fw_process() runs a long block is lost. */
 unsigned fw_take_frame(uint8_t *payload, unsigned max);
-void fw_frame_reply(const uint8_t *reply, unsigned n);
+void fw_frame_reply(int ok, const uint8_t *reply, unsigned n);
 unsigned fw_setting_count(void);
 int fw_param_get(uint32_t id, uint32_t *value);
 int fw_param_set(uint32_t id, uint32_t value);

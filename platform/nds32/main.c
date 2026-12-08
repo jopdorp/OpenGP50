@@ -574,7 +574,7 @@ void gp5_bt_start(void);                         /* bt/gp5_bt.c */
 __attribute__((weak)) int fw_take(uint32_t *id, uint32_t *value) { (void)id; (void)value; return 0; }
 __attribute__((weak)) unsigned fw_setting_count(void) { return 0; }
 __attribute__((weak)) unsigned fw_take_frame(uint8_t *payload, unsigned max) { (void)payload; (void)max; return 0; }
-__attribute__((weak)) void fw_frame_reply(const uint8_t *reply, unsigned n) { (void)reply; (void)n; }
+__attribute__((weak)) void fw_frame_reply(int ok, const uint8_t *reply, unsigned n) { (void)ok; (void)reply; (void)n; }
 #define PARA_HOLD_MS 600u
 static uint32_t para_t0; static int para_held;
 static void api_tick(unsigned knob) { api_knob = knob; fw_tick(); }
@@ -834,7 +834,7 @@ static void monitor(void)
             if (n) {
                 uint8_t st;
                 unsigned got = dsp_link_raw(frame, n, rep, sizeof rep, 100, &st);
-                fw_frame_reply(rep, got);
+                fw_frame_reply(st == 1 || st == 0x14, rep, got);
             }
         }
         /* effect settings to the DSP: one per pass (each waits for its ACK), then at most one every 20 ms; while the

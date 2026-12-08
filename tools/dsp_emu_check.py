@@ -58,7 +58,8 @@ def main():
     uart = 0x40006000 if a.gp50_raw else 0x40005000
     mu = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
     for base, size in ((0, 0x200000), (0x10000000, 0x20000), (0x20000000, 0x8000),
-                       (0x40000000, 0x100000), (0x50000000, 0x1000), (0xE0000000, 0x100000)):
+                       (0x40000000, 0x100000), (0x50000000, 0x1000), (0xE0000000, 0x100000),
+                       (0x29000000, 0xE0000)):                         # the GP-50's looper RAM (stock's 882,048 bytes)
         mu.mem_map(base, size)
     mu.mem_write(0x4000, sec)
     if a.gp50_raw:

@@ -59,7 +59,7 @@ __attribute__((weak)) void fw_para_click(void) {}
 __attribute__((weak)) void fw_para_hold(void) {}
 __attribute__((weak)) void fw_para_turn(int detents) { (void)detents; }
 __attribute__((weak)) unsigned fw_take_frame(uint8_t *payload, unsigned max) { (void)payload; (void)max; return 0; }
-__attribute__((weak)) void fw_frame_reply(const uint8_t *reply, unsigned n) { (void)reply; (void)n; }
+__attribute__((weak)) void fw_frame_reply(int ok, const uint8_t *reply, unsigned n) { (void)ok; (void)reply; (void)n; }
 #ifdef GP50_BOARD
 __attribute__((weak)) void fw_gp50_encoder_turn(unsigned encoder, int detents) { (void)encoder; (void)detents; }
 __attribute__((weak)) void fw_gp50_button(unsigned button, int down) { (void)button; (void)down; }
@@ -352,7 +352,7 @@ void sim_block(const int32_t *in, int32_t *out)
     {   /* a frame takes the pedal's link about 10 ms (400 bytes at 460800 baud): one a 10 ms pass */
         uint8_t frame[400], rep[256];
         unsigned n = fw_take_frame(frame, sizeof frame);
-        if (n && dsp_reply) { dsp_reply(rep, 0); dsp_command(frame, n); fw_frame_reply(rep, dsp_reply(rep, sizeof rep)); }
+        if (n && dsp_reply) { dsp_reply(rep, 0); dsp_command(frame, n); fw_frame_reply(1, rep, dsp_reply(rep, sizeof rep)); }
     }
     dsp_ctl_tuner_acked = dsp_ctl_tuner;
     gp5_tuner_poll();
