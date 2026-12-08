@@ -4,8 +4,8 @@
 #define CODEC_OE  REG(GP50_GPIO + 0x44u)
 #define CODEC_SET REG(GP50_GPIO + 0x48u)
 #define CODEC_CLR REG(GP50_GPIO + 0x4Cu)
-#define CODEC_SDA (1u << 8)
-#define CODEC_SCL (1u << 9)
+#define CODEC_SDA BOARD_CODEC_SDA
+#define CODEC_SCL BOARD_CODEC_SCL
 
 static void dsp_pins(void)
 {
@@ -85,10 +85,10 @@ static unsigned gp50_codec_nacks;
 static unsigned gp50_codecs_write(void)
 {
     static const uint8_t writes[][3] = {
-        {0x26, 0x00, 0x01}, {0x26, 0x06, 0x00}, {0x26, 0x05, 0x1b},
-        {0x26, 0x01, 0x00}, {0x26, 0x07, 0xc0}, {0x26, 0x09, 0x00},
-        {0x26, 0x0d, 0xa0}, {0x26, 0x08, 0x11}, {0x26, 0x05, 0x13},
-        {0x10, 0x13, 0x10},
+        {BOARD_CODEC_ADC, 0x00, 0x01}, {BOARD_CODEC_ADC, 0x06, 0x00}, {BOARD_CODEC_ADC, 0x05, 0x1b},
+        {BOARD_CODEC_ADC, 0x01, 0x00}, {BOARD_CODEC_ADC, 0x07, 0xc0}, {BOARD_CODEC_ADC, 0x09, 0x00},
+        {BOARD_CODEC_ADC, 0x0d, 0xa0}, {BOARD_CODEC_ADC, 0x08, 0x11}, {BOARD_CODEC_ADC, 0x05, 0x13},
+        {BOARD_CODEC_DAC, 0x13, 0x10},
     };
     unsigned nacks = 0;
     for (unsigned i = 0; i < sizeof writes / sizeof writes[0]; ++i) {

@@ -14,7 +14,7 @@
  *  Control shift chain                A17 load, A28 out, B4 in, B5 clock        measured (controls read)
  *  Knobs L / M / R                    shift in 4/5, 0/1, 2/3, detent at 00      measured (direction 8edcfff)
  *  PARA turn / push                   B2/B3, A15 active low                     measured
- *  FS1 (A) / FS2 (B)                  shift in 14 / 15, active low              dump (0x14dac); FS1 measured
+ *  FS1 (A) / FS2 (B)                  shift in 14 / 15, active low              dump (0x14dac)
  *  DRUM / EXIT / GLOBAL / SAVE        shift in 6 / 7 / 12 / 13, active low      dump (0x14dac)
  *  EXP / external FS jack             ADC12 on A31, shift out 6 low = EXP slot  dump (0x49370)
  *  EXP raw range                      heel 0, toe 200 of 4095                   dump (factory settings)
@@ -93,6 +93,10 @@
 #define BOARD_DSP_IMPL "gp50_audio.h"
 #define BOARD_DSP_UART 0x40006000u
 #define BOARD_CODEC_I2C 1             /* the DSP sets the codecs up and logs their NACKs (7E 14 2) */
+#define BOARD_CODEC_ADC 0x26          /* ES7243 wire address (7-bit 0x13) */
+#define BOARD_CODEC_DAC 0x10          /* ES8156 wire address (7-bit 0x08) */
+#define BOARD_CODEC_SDA (1u << 8)     /* DSP GPIO, bit-banged */
+#define BOARD_CODEC_SCL (1u << 9)
 #define BOARD_AIF_FIFOS AIF + 0x0Cu, AIF + 0x10u, AIF + 0x14u, AIF + 0x18u
 #define BOARD_AIF_CFG4 0x207Fu
 #define BOARD_AIF_CFG8 0x3FF0u       /* configured fields from stock 0x7d20 */
