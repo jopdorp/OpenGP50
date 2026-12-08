@@ -114,7 +114,6 @@ def run(image, variants, out, usb, clock, say, copy=True):
             say(rows[-1])
             break
         device = app
-        clock.sleep(2.0)                         # udev sets the node's ACL a moment after it appears
         link = usb.open("app", device)
         try:
             end = clock.now() + 10.0

@@ -294,6 +294,7 @@ def run_session(link, sections, say):
 
 def confirm(device):
     """A new app runs on trial until the computer has talked to it for a few seconds (boot_guard.c)."""
+    time.sleep(2)                                # udev sets the node's ACL a moment after it appears
     link = RawMidi(device, OPEN_USB)
     try:
         end = time.monotonic() + 15

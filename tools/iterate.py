@@ -57,6 +57,7 @@ class Usb:
         while clock.now() < end:
             for e in flash.endpoints(ident):
                 if e.usb_port == port:
+                    clock.sleep(2.0)             # udev sets the node's ACL a moment after it appears
                     return e
             clock.sleep(flash.Timing.poll)
         return None
