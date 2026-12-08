@@ -98,6 +98,8 @@ def run(image, variants, out, usb, clock, say, copy=True):
         finally:
             link.close()
         t0 = clock.now()
+        while clock.now() - t0 < WAIT and any(e.address == getattr(device, "address", None) for e in flash.endpoints(flash.OPEN_USB)):
+            clock.sleep(0.05)
         loader = app = None
         while clock.now() - t0 < WAIT and not (loader or app):
             loader = usb.wait("loader", port, clock, 0.2)
@@ -112,6 +114,7 @@ def run(image, variants, out, usb, clock, say, copy=True):
             say(rows[-1])
             break
         device = app
+        clock.sleep(2.0)                         # udev sets the node's ACL a moment after it appears
         link = usb.open("app", device)
         try:
             end = clock.now() + 10.0
