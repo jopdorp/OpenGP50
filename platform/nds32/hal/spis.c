@@ -1,4 +1,5 @@
 #include "spis.h"
+#include "../../board/board.h"
 /* Register behaviour observed in the instruction simulator (tools/nds32_drvtest/spis_cases.c);
  * the call sequence is the stock app's (init 0x496c8, per-block restart 0x123e0). */
 
@@ -12,7 +13,7 @@
 #define DMA_EN    (DMA + 0x100)        /* one bit per channel */
 #define CH_RX     4
 #define CH_TX     5
-#define PIN_MUX   0x400100F0u          /* A20..A23 in the top half */
+#define PIN_MUX   BOARD_LINK_MUX_REG
 #define W(a)      (*(volatile uint32_t *)(a))
 
 static uint32_t mux_before;                         /* A20..A23 as they were: A22 is a board control output */
@@ -20,13 +21,13 @@ static int mux_saved;
 static uint32_t ie_before;                          /* A23's input enable as it was */
 #define A_IN  0x40010000u                           /* port A input levels */
 #define A_IE  0x40010014u                           /* port A input enables */
-#define CS_BIT (1u << 23)                           /* A23 = the slave's chip select (vendor gpio.h: spis_cs_1) */
+#define CS_BIT BOARD_LINK_CS
 
 void gp5_spis_init(void)
 {
     W(DMA_EN) &= ~((1u << CH_RX) | (1u << CH_TX));
     if (!mux_saved) { mux_before = W(PIN_MUX); mux_saved = 1; }
-    W(PIN_MUX) = (W(PIN_MUX) & 0x0000FFFFu) | 0x18120000u;
+    W(PIN_MUX) = (W(PIN_MUX) & ~BOARD_LINK_MUX_MASK) | BOARD_LINK_MUX;
     if (mux_saved == 1) { ie_before = W(A_IE) & CS_BIT; mux_saved = 2; }
     W(A_IE) |= CS_BIT;                               /* read chip select's level too (the slave works either way) */
     W(SPIS_CTRL) = (W(SPIS_CTRL) & ~0x7u) | 0xC8u;

@@ -19,6 +19,7 @@
  *   BOARD_RAW_TOOLS                    host commands 7E 02..08 (raw DSP link, flash tools)
  *   BOARD_DSP_UART, BOARD_AIF_*        DSP side: link UART, audio interface FIFOs and set-up
  *   BOARD_CODEC_I2C                    the DSP sets the codecs up over I2C (and reports NACKs)
+ *   BOARD_LINK_*                       the audio link's control-side SPI slave pins (hal/spis.c)
  * The control code's interface: board_gp50.h (board_init, board_controls_init, board_sample, board_foot, ...). */
 #ifndef GP5_BOARD_H
 #define GP5_BOARD_H

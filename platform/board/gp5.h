@@ -60,6 +60,12 @@
 #define BOARD_LOADER_VIA_RESET 1
 #define BOARD_RAW_TOOLS 1
 
+/* the audio link's control-side SPI slave (hal/spis.c): A20..A23, A23 = chip select (vendor gpio.h: spis_cs_1) */
+#define BOARD_LINK_MUX_REG  0x400100F0u
+#define BOARD_LINK_MUX_MASK 0xFFFF0000u
+#define BOARD_LINK_MUX      0x18120000u
+#define BOARD_LINK_CS       (1u << 23)
+
 /* DSP */
 #define BOARD_DSP_IMPL "gp5_audio.h"
 #define BOARD_DSP_UART 0x40005000u
