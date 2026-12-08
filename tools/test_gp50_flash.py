@@ -75,6 +75,13 @@ class WriteSession(TestCase):
         self.assertEqual(loader.frames, [])
 
 
+class LoaderEntry(TestCase):
+    def test_stock_app_is_asked_its_state_before_11_6f(self):
+        pedal = CapturedLoader(mode=MODE_STOCK)
+        self.assertTrue(flash.to_loader(FakeLink(pedal), stock=True))
+        self.assertEqual((pedal.sent_cmds, pedal.mode), ([b"\x12\x30", b"\x11\x6f"], MODE_LOADER))
+
+
 class UsbEndpoint(TestCase):
     def test_matching_names_do_not_override_usb_parent_identity(self):
         with TemporaryDirectory() as temp:

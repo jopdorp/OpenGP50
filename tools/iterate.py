@@ -16,7 +16,6 @@ import time
 from pathlib import Path
 
 import gp50_flash as flash
-from gp5_proto import CLASS_CMD, build_sysex
 from gp5tool import Problem
 
 BOARD = "GP-50 Open FW"
@@ -30,12 +29,6 @@ def identity(app):
         raise ValueError("no build identity in the app: built without the boot guard")
     built, board, sha = struct.unpack_from("<I16s16s", app, at + 8)
     return built, board.split(b"\0")[0].decode(), sha.split(b"\0")[0].decode()
-
-
-def to_loader(link):
-    link.flush()
-    link.send(build_sysex(CLASS_CMD, 0, b"\x11\x6f"))
-    return flash.reply(link, b"\x14\x08", 3, flash.Timing.reply) == b"\x14\x08\x00"
 
 
 class Clock:
@@ -92,7 +85,7 @@ def run(image, usb, clock, say):
         try:
             before = flash.app_status(link, flash.Timing.reply)
             say(f"running: {before[4] if before else 'no 7E 1A answer'}")
-            if not to_loader(link):
+            if not flash.to_loader(link):
                 raise Problem("the app did not acknowledge 11 6F")
         finally:
             link.close()
@@ -125,7 +118,7 @@ def run(image, usb, clock, say):
                     break
                 clock.sleep(0.5)
             if not ok:
-                to_loader(link)
+                flash.to_loader(link)
         except (OSError, EOFError):
             pass
         finally:

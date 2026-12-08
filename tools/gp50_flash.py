@@ -193,6 +193,46 @@ def app_status(link, wait):
     return None
 
 
+def to_loader(link, stock=False):
+    """`11 6F` (docs/flasher/gp5flash.js toLoader); Valeton's app must first answer `12 30` as itself. True on the ACK."""
+    if stock:
+        link.flush()
+        link.send(build_sysex(CLASS_CMD, 0, b"\x12\x30"))
+        if reply(link, b"\x11\x30", 4, Timing.reply) != b"\x11\x30\x01\x00":
+            raise Problem("the GP-50 did not report Valeton's app")
+    link.flush()
+    link.send(build_sysex(CLASS_CMD, 0, b"\x11\x6f"))
+    return reply(link, b"\x14\x08", 3, Timing.reply) == b"\x14\x08\x00"
+
+
+def enter():
+    found = [(ident, e) for ident in (STOCK_USB, OPEN_USB, LOADER_USB) for e in endpoints(ident)]
+    if len(found) != 1:
+        raise Problem(f"expected exactly one GP-50 (Valeton app, OpenGP5 app or factory loader), found {len(found)}")
+    ident, device = found[0]
+    if ident != LOADER_USB:
+        link = RawMidi(device, ident)
+        try:
+            acked = to_loader(link, ident == STOCK_USB)
+        except (OSError, EOFError):
+            acked = False
+        finally:
+            link.close()
+        say(f"{ident[2]} ({ident[0]}:{ident[1]}): 11 6F {'acknowledged' if acked else 'not acknowledged'}")
+        end = time.monotonic() + Timing.reenum
+        while not (loader := [e for e in endpoints(LOADER_USB) if e.usb_port == device.usb_port]):
+            if time.monotonic() > end:
+                raise Problem("the factory loader did not appear on the same USB port")
+            time.sleep(Timing.poll)
+        device = loader[0]
+    link = RawMidi(device)
+    try:
+        check_loader(link)
+    finally:
+        link.close()
+    say(f"GP-50 factory update mode at {device.usb_port.name} ({device.node})")
+
+
 def check_loader(link):
     link.flush()
     link.send(build_sysex(CLASS_CMD, 0, b"\x12\x30"))
@@ -276,6 +316,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("status", help="query a GP-50 already in factory loader mode")
+    sub.add_parser("enter", help="restart a GP-50 (Valeton's or the OpenGP5 app) into factory loader mode")
     sub.add_parser("check", help="validate an experimental GP-50 package offline").add_argument("image", type=Path)
     sub.add_parser("check-stock", help="validate the GP-50 V1.0.5 recovery package offline").add_argument("stock", type=Path)
     flash = sub.add_parser("flash", help="install only the experimental app and DSP")
@@ -286,6 +327,9 @@ def main(argv=None):
     try:
         if args.action == "flash":
             stock(args.stock)
+        if args.action == "enter":
+            enter()
+            return 0
         if args.action == "status":
             sections = None
         else:
