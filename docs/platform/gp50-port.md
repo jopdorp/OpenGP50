@@ -117,6 +117,8 @@ physical pedal still needs a readout.
 
 Use the two official stock update ZIPs or their BIN files, the Andes tools
 installed by [toolchain setup](setup.md), and Unicorn 2.1 or newer.
+Unicorn into a venv of your own, for example `python3 -m venv ~/.cache/gp50board-venv &&
+~/.cache/gp50board-venv/bin/pip install unicorn pillow`, and run the DSP checks with that Python.
 
 ```sh
 python3 tools/stock_control_emu.py --stock path/to/gp5.zip
