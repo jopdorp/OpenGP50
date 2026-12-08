@@ -39,6 +39,10 @@ int gp5_link_running(void);
 /* The hand-over mark: the top 32 bytes of RAM, outside the app's RAM (start/app.ld). Survives a system reset. */
 #define HANDOVER_MARK  ((volatile uint32_t *)0x20047FE0u)
 #define HANDOVER_MAGIC 0x4C445231u                   /* "LDR1" */
+#ifdef GP50_LOADER_PROBE
+#include "loader_probe.h"
+static unsigned probe_pending;
+#endif
 #include "dsp_link.h"
 #include "dsp_ctl.h"
 #include "usb_audio.h"
@@ -293,6 +297,8 @@ static void host_dsp_cmd(void)
         pl[3] = (uint8_t)dsp_link_raw(dsp_raw, proto_req[2] | (proto_req[3] << 8), pl + 4, sizeof pl - 4,
                                       proto_req[4] * 10u, &pl[2]);
         n = 4 + pl[3];
+#endif
+#if BOARD_RAW_TOOLS || defined(GP50_LOADER_PROBE)
     } else if (proto_req[1] == 0x05 && proto_req_len == 7) {
         /* read flash (memory-mapped, read-only): 7E 05 <addr u32> <count <= 64> -> 7E 05 <ok> <bytes> */
         uint32_t a = proto_req[2] | (proto_req[3] << 8) | ((uint32_t)proto_req[4] << 16) | ((uint32_t)proto_req[5] << 24);
@@ -302,6 +308,8 @@ static void host_dsp_cmd(void)
             for (i = 0; i < cnt; i++) pl[n++] = *(volatile const uint8_t *)(a + i);
             pl[2] = 1;
         }
+#endif
+#if BOARD_RAW_TOOLS
 #ifdef GP5_DEBUG_PEEK
     } else if (proto_req[1] == 0x0A && proto_req_len == 7) {
         /* debug builds only (GP5_DEBUG_PEEK=1): read words anywhere, registers included:
@@ -363,6 +371,17 @@ static void host_dsp_cmd(void)
         pl[2] = 1; pl[3] = GP5_VERSION_MAJOR; pl[4] = GP5_VERSION_MINOR; pl[5] = GP5_VERSION_PATCH; n = 6;
         for (i = 0; nm[i] && i < 32; i++) pl[n++] = (uint8_t)nm[i];
         pl[n++] = 0;
+#ifdef GP50_LOADER_PROBE
+    } else if (proto_req[1] == 0x1B && proto_req_len == 3) {
+        /* boot record n (loader_probe.c): 7E 1B <n> -> 7E 1B 1 <records> [<record n back, 8 words LE>] */
+        pl[2] = 1;
+        n = 3 + probe_read(proto_req[2], pl + 3);
+    } else if (proto_req[1] == 0x1C && proto_req_len == 3) {
+        /* loader entry variant: 7E 1C <v> -> 7E 1C <1 = known, running it after this reply> */
+        pl[2] = (uint8_t)probe_known(proto_req[2]);
+        if (pl[2]) probe_pending = proto_req[2];
+        n = 3;
+#endif
 #if BOARD_BOOT_GUARD
     } else if (proto_req[1] == 0x1A && proto_req_len == 2) {
         /* boot guard and build: 7E 1A -> 7E 1A 1 <on trial> <trials used> <trials allowed> <built u32> <board\0> <sha\0> */
@@ -606,6 +625,28 @@ static void clear_screen(void)
     __builtin_memset(shown, 0, sizeof shown); __builtin_memset(shown_col, 0, sizeof shown_col);
 }
 
+static void restart_to_loader(void)
+{
+    put_line(4, "TO LOADER", rgb(255,255,0), rgb(0,0,0));
+    /* The DSP goes quiet first (its firmware's processing paused, plain passthrough): the loader talks
+     * to the DSP as it starts, and a busy DSP, which reads its serial port only between audio blocks,
+     * could miss that and leave the loader waiting. Sent twice in case a busy DSP misses the first. */
+    dsp_link_send(0x7F05, 0, 0);
+    delay_ms(5);
+    dsp_link_send(0x7F05, 0, 0);
+    /* Always: restart the chip with the hand-over mark set; the next start sees it and hands over before
+     * anything else runs. After the audio link has run, the factory loader crashes once the host connects
+     * (cause not found, docs/platform/protocols.md); and handing over from here, with USB, the DSP link
+     * and the timers live, failed now and then for firmwares without the link too (1.0, the tremolo:
+     * the pedal came back in the app). The early hand-over has worked every time. */
+    delay_ms(100);                   /* as stock; the reply is already with the host */
+    if (gp5_link_running()) gp5_link_stop();
+    HANDOVER_MARK[0] = HANDOVER_MAGIC; HANDOVER_MARK[1] = ~HANDOVER_MAGIC;
+    __nds32__gie_dis();
+    *(volatile uint32_t *)0x40022008u = 1;   /* system reset (the vendor's Reset_McuSystem) */
+    for (;;) ;
+}
+
 static void monitor(void)
 {
     uint16_t white = rgb(255,255,255), black = rgb(0,0,0), yellow = rgb(255,255,0), green = rgb(0,255,0);
@@ -701,29 +742,14 @@ static void monitor(void)
                 else if (cin == 0xFu && mbuf[i + 1] >= 0xF8u) fw_midi(mbuf + i + 1, 1u);
             }
             r = proto_feed(mbuf + i);
-            if (r == PROTO_TO_LOADER) {
-                put_line(4, "TO LOADER", yellow, black);
-                /* The DSP goes quiet first (its firmware's processing paused, plain passthrough): the loader talks
-                 * to the DSP as it starts, and a busy DSP, which reads its serial port only between audio blocks,
-                 * could miss that and leave the loader waiting. Sent twice in case a busy DSP misses the first. */
-                dsp_link_send(0x7F05, 0, 0);
-                delay_ms(5);
-                dsp_link_send(0x7F05, 0, 0);
-                /* Always: restart the chip with the hand-over mark set; the next start sees it and hands over before
-                 * anything else runs. After the audio link has run, the factory loader crashes once the host connects
-                 * (cause not found, docs/platform/protocols.md); and handing over from here, with USB, the DSP link
-                 * and the timers live, failed now and then for firmwares without the link too (1.0, the tremolo:
-                 * the pedal came back in the app). The early hand-over has worked every time. */
-                delay_ms(100);                   /* as stock; the reply is already with the host */
-                if (gp5_link_running()) gp5_link_stop();
-                HANDOVER_MARK[0] = HANDOVER_MAGIC; HANDOVER_MARK[1] = ~HANDOVER_MAGIC;
-                __nds32__gie_dis();
-                *(volatile uint32_t *)0x40022008u = 1;   /* system reset (the vendor's Reset_McuSystem) */
-                for (;;) ;
-            }
+            if (r == PROTO_TO_LOADER) restart_to_loader();
             if (r == PROTO_DSP) {
                 if (proto_req[1] == 0x00) { host_asked = 1; asked_port = (uint8_t)port; }
                 else host_dsp_cmd();
+#ifdef GP50_LOADER_PROBE
+                if (probe_pending == 4) restart_to_loader();
+                if (probe_pending) probe_variant(probe_pending);
+#endif
             }
         }
         }
@@ -737,6 +763,21 @@ static void monitor(void)
          * Each query holds the loop for at most 30 ms. */
         if (host_asked || (!dsp_ver && (int32_t)(gp5_ms() - dsp_next) >= 0)) {
             uint32_t v = dsp_link_version();
+#ifdef GP50_LOADER_PROBE
+            /* word 7 of this start's record; the DSP's resident (0x1001: the loader reset the DSP into it) is left
+             * by cycling the Run outputs once, the DSP's power as stock switches it at a cold start */
+            static int dsp_noted;
+            if (v && !dsp_noted) {
+                dsp_noted = 1;
+                probe_note(v);
+                if (v == 0x00001001u) {
+                    gp5_log("DSP in its resident: Run outputs cycled");
+                    board_prepare_update();
+                    board_controls_init();
+                    v = 0;
+                }
+            }
+#endif
             if (v) dsp_ver = v;
             dsp_tries++;
             dsp_next = gp5_ms() + 1000;
@@ -885,6 +926,9 @@ static void monitor(void)
 int main(void)
 {
     __nds32__gie_dis();
+#ifdef GP50_LOADER_PROBE
+    probe_capture();
+#endif
     gp5_stage = 1;
 
     /* chip: same calls and order as the SDK's Example_GPIO (stock uses PLL 320 MHz + LDO trim;
@@ -896,6 +940,9 @@ int main(void)
 
     board_init();
     board_controls_init();
+#ifdef GP50_LOADER_PROBE
+    probe_record();
+#endif
     if ((HANDOVER_MARK[0] == HANDOVER_MAGIC && HANDOVER_MARK[1] == ~HANDOVER_MAGIC) || boot_guard_start()) {
         HANDOVER_MARK[0] = 0; HANDOVER_MARK[1] = 0;      /* once only */
         board_prepare_update();

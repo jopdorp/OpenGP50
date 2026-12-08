@@ -27,6 +27,8 @@ if [ "${GP50_BOARD:-0}" = 1 ]; then
   CF="$CF -DGP5_BUILD_SHA=\"$(git -C "$ROOT" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)$(git -C "$ROOT" diff --quiet HEAD 2>/dev/null || echo +)\" -DGP5_BUILD_TIME=${SOURCE_DATE_EPOCH:-$(date +%s)}u"
 fi
 if [ -n "${GP50_DAC_OFF:-}" ]; then CF="$CF -DGP50_DAC_OFF"; fi        # GP-50 bench build: the control chip's DACs off, as stock
+PROBE=
+if [ -n "${GP50_LOADER_PROBE:-}" ]; then CF="$CF -DGP50_LOADER_PROBE"; PROBE=$APP/loader_probe.c; fi   # GP-50 bench build: loader entry variants + boot record
 if [ -n "${GP5_DEBUG_PEEK:-}" ]; then CF="$CF -DGP5_DEBUG_PEEK"; fi     # debug builds: 7E 0A / 7E 0B read registers over USB
 if [ -n "${GP5_BT_TRACE:-}" ]; then CF="$CF -DGP5_BT_TRACE"; fi
 if [ -n "${GP5_USB_TRACE:-}" ]; then CF="$CF -DGP5_USB_TRACE"; fi
@@ -45,9 +47,9 @@ case " $CF " in *" -DGP5_BLUETOOTH "*) BT_SRC=("$APP/bt/radio.c" "$APP/bt/ble.c"
 # Platform (start-up, drivers in hal/, USB-MIDI, DSP link, LEDs, screen) + the firmware's own code.
 for f in "$APP/main.c" "$APP/led.c" "$APP/usb_midi.c" "$APP/proto.c" "$APP/dsp_link.c" "$APP/dsp_ctl.c" "$APP/hal/gpio.c" "$APP/hal/wdg.c" "$APP/hal/spim.c" "$APP/hal/adc.c" "$APP/hal/uart0.c" "$APP/hal/timer.c" "$APP/hal/tick.c" "$APP/hal/backlight.c" "$APP/hal/clock.c" "$APP/hal/usb.c" "$APP/hal/flash.c" "$APP/hal/spis.c" "$APP/audio_link.c" "$APP/text.c" "$APP/gp5_store.c" "$APP/gp5_files.c" "$APP/gp5_params.c" "$APP/gp5_ui.c" "$APP/gp5_log.c" "$APP/gp5_tuner.c" "$APP/boot_guard.c" ${META:+"$META"} "$FW"/*.c \
          ${BT_SRC[@]+"${BT_SRC[@]}"} ${USB_SRC[@]+"${USB_SRC[@]}"} \
-         "$APP/start/vectors.S" "$APP/start/startup.c" "$APP/start/irq.c" "$APP/start/cache.c" ${BOARD:+"$BOARD"}; do
+         "$APP/start/vectors.S" "$APP/start/startup.c" "$APP/start/irq.c" "$APP/start/cache.c" ${BOARD:+"$BOARD"} ${PROBE:+"$PROBE"}; do
   b=$(basename "$f"); X=
-  [ "$b" = cache.c ] && X=-mno-ext-zol      # no hardware-loop registers touched on the way to the factory loader
+  [ "$b" = cache.c ] || [ "$b" = loader_probe.c ] && X=-mno-ext-zol      # no hardware-loop registers touched on the way to the factory loader
   [ "$b" = flash.c ] && X=-fno-toplevel-reorder   # keeps its no-EX9 / no-IFC brackets around the code
   nds32le-elf-gcc $CF $X -I"$APP/start" -c "$f" -o "${b%.*}.o"
 done

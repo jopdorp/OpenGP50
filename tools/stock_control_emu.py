@@ -528,7 +528,7 @@ def midi_events(payload):
     return events
 
 
-def gp50_guard_script(andes, elf):
+def gp50_guard_script(andes, elf, probe=False):
     # Several starts in one simulator session: flash and RAM keep their contents across a modelled reset
     # (pc back to _start), so the trial record and the hand-over mark behave as on the chip. The flash controller's
     # program operation is modelled as NOR (bits only cleared); the DSP never answers; delays and SPI are skipped.
@@ -536,9 +536,13 @@ def gp50_guard_script(andes, elf):
     symbols = {name: int(value, 16) for value, _, name in
                (line.split() for line in command(andes, "nm", elf).splitlines() if len(line.split()) == 3)}
     disassembly = command(andes, "objdump", "-d", elf).splitlines()
-    reset_loop = next(int(m[1], 16) for i, line in enumerate(disassembly)
-                      if (m := re.match(r"\s*([0-9a-f]+):.*\tj8\s+([0-9a-f]+)\b", line)) and m[1] == m[2]
-                      and any("#0x40022" in x for x in disassembly[i - 3:i]))     # the system reset's spin (main.c)
+    spins, function = {}, ""
+    for i, line in enumerate(disassembly):
+        function = m[1] if (m := re.match(r"[0-9a-f]+ <(\w+)>:", line)) else function
+        if ((m := re.match(r"\s*([0-9a-f]+):.*\tj8\s+([0-9a-f]+)\b", line)) and m[1] == m[2]
+                and any("#0x40022" in x or "wdg_enable" in x for x in disassembly[i - 3:i])):
+            spins[int(m[1], 16)] = function
+    reset_loop = next(a for a, f in spins.items() if f != "probe_variant")   # the system reset's spin (main.c)
 
     stubs = "".join(f"break *{name}\ncommands\n  silent\n  set $r0 = 0\n  set $pc = $lp\n  continue\nend\n"
                     for name in ("dsp_link_init", "gp5_adc_init", "gp5_tick_setup", "gp5_flash_service", "gp5_blit", "fw_draw", "dsp_link_send"))
@@ -582,6 +586,7 @@ end
 break *gp5_delay_ms
 commands
   silent
+  printf "DELAY %u\n", $r0
   set $pc = $lp
   continue
 end
@@ -663,6 +668,8 @@ tbreak *board_sample if {cond}
 continue
 """
     script = [f"set pagination off\n{SIM}\nload\nset confirm off\n"]
+    if probe:
+        return "".join(script + gp50_probe_steps(boot, spins)), spins
     script.append(boot("fresh", first=True))
     script.append(rf"""
 set gSysTick = gp5_wdg_until - 5
@@ -689,6 +696,47 @@ printf "FEED before=%d after=%d\n", $fed, *(unsigned int *)0x40020014
     script.append(boot("enter", request=b"\x11\x6f", ms=6000, stop="reset", after=f"tbreak *{reset_loop:#x}"))
     script.append(boot("handover"))
     return "".join(script), reset_loop
+
+
+PROBE_WATCH = (0x4000100c, 0x4002200c, 0x40020000, 0x40020004, 0x40020008, 0x40020010, 0x40021024, 0x40030004,
+               0x4000d100, 0x40022000, 0x40022004, 0x40022008, 0x20047fe0, 0x20047ff0)
+PROBE_ORDER = (1, 7, 3, 2, 6, 5, 9, 8, 4)
+REC = """set $n = 0
+while $n < 128 && probe_log[8 * $n] != 0xffffffff
+  set $n = $n + 1
+end
+set $r = 8 * ($n - 1)
+printf "REC %d %#x %#x %#x %#x %#x %#x %#x %#x\\n", $n - 1, probe_log[$r], probe_log[$r + 1], probe_log[$r + 2], probe_log[$r + 3], probe_log[$r + 4], probe_log[$r + 5], probe_log[$r + 6], probe_log[$r + 7]
+"""
+
+
+def gp50_probe_steps(boot, spins):
+    # A confirmed image (as gp50_flash.py leaves it): each variant is asked for with 7E 1C over USB at stage 9, every
+    # write to the registers it must leave behind is traced from probe_variant (or restart_to_loader) to the jump or
+    # the reset spin, and the next (modelled) start must append a boot record holding what was left.
+    watch = "".join(f"watch *(unsigned int *){a:#x}\ncommands\n  silent\n  printf \"W {a:#x} %#x\\n\", "
+                    f"*(unsigned int *){a:#x}\n  continue\nend\n" for a in PROBE_WATCH)
+    shift = "break *shift_controls\ncommands\n  silent\n  printf \"SHIFT %#x\\n\", $r0\n  continue\nend\n"
+    stop = "".join(f"tbreak *{a:#x}\n" for a in spins)
+    steps = [boot("fresh", first=True), "set $i = 0\nwhile $i < 64\n  set gp5_bootrec[$i] = 0\n  set $i = $i + 1\nend\n"]
+    for v in PROBE_ORDER:
+        entry = "restart_to_loader" if v == 4 else "probe_variant"
+        steps.append(boot(f"v{v}", request=bytes([0x7E, 0x1C, v]), ms=6000, stop="variant",
+                          after=f"tbreak *{entry}\ncontinue\nprintf \"VARIANT {v}\\n\"\n{watch}{shift}{stop}"))
+        steps.append('printf "END %d pc=%#x\\n", ' + str(v) + ', $pc\ndelete\n')
+        steps.append(boot(f"after{v}", stop="board_sample") + REC)
+    steps.append(boot("read", request=bytes([0x7E, 0x1B, 0]), ms=6000, stop="none",
+                      after="tbreak *board_sample if $req == 2\n"))
+    return steps
+
+
+def gp50_probe(andes, elf):
+    script, spins = gp50_guard_script(andes, elf, probe=True)
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "probe.gdb"
+        path.write_text(script)
+        trace = command(andes, "gdb", "-nx", "-batch", elf, "-x", path, timeout=600).splitlines()
+    return trace
 
 
 def gp50_guard(andes, elf):
@@ -811,6 +859,7 @@ def main():
     source.add_argument("--gp50-app", type=Path, help="GP-50 app.elf from the emulator build")
     parser.add_argument("--andes-bin", type=Path, default=ANDES)
     stock_mode = parser.add_mutually_exclusive_group()
+    stock_mode.add_argument("--gp50-probe", type=Path, help="GP-50 loader probe build: write the variants' trace here")
     stock_mode.add_argument("--gp50-guard", action="store_true",
                             help="GP-50 app: boot guard trials, confirmation and 11 6F (boot_guard.c)")
     stock_mode.add_argument("--gp50-warm-handoff", action="store_true",
@@ -833,6 +882,8 @@ def main():
             gp50_app(args.andes_bin, args.gp50_app)
             if args.gp50_guard:
                 gp50_guard(args.andes_bin, args.gp50_app)
+            if args.gp50_probe:
+                args.gp50_probe.write_text("\n".join(gp50_probe(args.andes_bin, args.gp50_app)) + "\n")
         else:
             open_app(args.andes_bin, args.open_elf)
     except (OSError, ValueError, ImportError, subprocess.SubprocessError, zipfile.BadZipFile) as exc:
