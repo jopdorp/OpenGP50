@@ -16,6 +16,8 @@
 #define COLD_OUTPUT 0x3f18u
 #define UPDATE_OUTPUT_BIT (1u << 1)
 #define RUN_OUTPUT_BITS (UPDATE_OUTPUT_BIT | (1u << 7))
+#define MUTE_OUTPUT_BIT (1u << 4)         /* 1 = main out muted: V1.0.5 sets it with its DSP mute (0x46400 + 0x46414) and
+                                            clears it with the unmute (0x46420 + 0x4640a); cold and Run start muted */
 #define RING_LEDS 0x3f00u                 /* active low (cold 0x3f..): R 8/11, B 9/12, G 10/13, both rings alike */
 
 static const uint8_t encoder_bits[] = { 4, 0, 2 };
@@ -142,10 +144,12 @@ void board_sample(void)
     }
 }
 
+void board_sound_on(void) { control_output &= (uint16_t)~MUTE_OUTPUT_BIT; }
+
 void board_prepare_update(void)
 {
     /* V1.0.5 clears and clocks out bit 1 twice, waiting 100 ticks after each. */
-    control_output &= ~UPDATE_OUTPUT_BIT;
+    control_output = (uint16_t)((control_output | MUTE_OUTPUT_BIT) & ~UPDATE_OUTPUT_BIT);
     for (unsigned i = 0; i < 2; i++) {
         shift_controls(control_output);
         gp5_delay_ms(100);

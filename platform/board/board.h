@@ -15,10 +15,12 @@
  *   GP5_FLASH_STORE, GP5_FLASH_AREA(_SIZE), BOARD_HAS_FILES   writable flash
  *   BOARD_PWM_LEDS                     LEDs on control GPIO, driven by the timer 2 interrupt
  *   BOARD_VOLUME_KNOB                  an analog volume knob sets the output level
+ *   BOARD_PARA_LIST_DIR                1, or -1 when PARA moves through rows and menus against its value direction
  *   BOARD_BOOT_GUARD                   a new app runs on trial and falls back to update mode (boot_guard.c)
  *   BOARD_RAW_TOOLS                    host commands 7E 02..08 (raw DSP link, flash tools)
  *   BOARD_DSP_UART, BOARD_AIF_*        DSP side: link UART, audio interface FIFOs and set-up
  *   BOARD_CODEC_I2C                    the DSP sets the codecs up over I2C (and reports NACKs)
+ *   BOARD_CAPTURE                      debug capture of the DSP's input and output (7E 1D..1F)
  *   BOARD_LINK_*                       the audio link's control-side SPI slave pins (hal/spis.c)
  * The control code's interface: board_gp50.h (board_init, board_controls_init, board_sample, board_foot, ...). */
 #ifndef GP5_BOARD_H

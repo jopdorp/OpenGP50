@@ -3,6 +3,7 @@
 #include "gp5_ui.h"
 #ifdef GP5_HAS_PARAMS
 #include "gp5_firmware.h"
+#include "../board/board.h"
 
 /* ---- value text ---- */
 static unsigned put_s(char *o, unsigned n, const char *s) { while (*s && n < 15u) o[n++] = *s++; o[n] = 0; return n; }
@@ -105,7 +106,7 @@ void gp5_ui_page_turn(gp5_ui_page_t *p, int d)
     setup(p);
     if (!p->n || !d) return;
     if (!p->adjusting) {                               /* pick a row (no wrap: the ends are felt) */
-        int c = (int)p->cursor + d;
+        int c = (int)p->cursor + BOARD_PARA_LIST_DIR * d;
         p->cursor = (uint8_t)(c < 0 ? 0 : c >= (int)p->n ? (int)p->n - 1 : c);
         return;
     }
@@ -283,7 +284,7 @@ void gp5_ui_menu_turn(gp5_ui_menu_t *m, int d)
     int c;
     menu_setup(m);
     if (!m->n || !d) return;
-    c = (int)m->cursor + d;
+    c = (int)m->cursor + BOARD_PARA_LIST_DIR * d;
     m->cursor = (uint8_t)(c < 0 ? 0 : c >= (int)m->n ? (int)m->n - 1 : c);
     m->armed = 0;                                      /* turning away cancels a confirmation */
 }

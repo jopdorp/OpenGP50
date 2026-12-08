@@ -393,6 +393,17 @@ static void host_dsp_cmd(void)
         for (i = 0; i < sizeof gp5_ident.sha && gp5_ident.sha[i]; i++) pl[n++] = (uint8_t)gp5_ident.sha[i];
         pl[n++] = 0;
 #endif
+#if BOARD_CAPTURE
+    } else if (proto_req[1] >= 0x1D && proto_req[1] <= 0x1F) {
+        /* debug capture (tools/gp50_capture.py): 7E 1D start, 7E 1E read, 7E 1F source; the fields go as they are to
+         * DSP command 0x7F08, 0x7F09, 0x7F0A (responder.c) -> 7E 1x <status as 7E 04> <n> <the DSP's reply payload> */
+        uint8_t f[4 + PROTO_REQ_MAX];
+        f[0] = (uint8_t)(proto_req[1] - 0x1D + 8); f[1] = 0x7F; f[2] = (uint8_t)(proto_req_len + 2); f[3] = 0;
+        for (i = 2; i < proto_req_len; i++) f[2 + i] = proto_req[i];
+        pl[3] = (uint8_t)dsp_link_raw(f, proto_req_len + 2, pl + 4, sizeof pl - 4, 50, &pl[2]);
+        n = 4 + pl[3];
+        loop_skip = 1;
+#endif
     } else if (proto_req[1] == 0x16 && proto_req_len == 4) {
         /* the firmware's metadata block (1.0, platform/manifest.py): 7E 16 <offset u16> -> 7E 16 <1> <total u16>
          * <up to 48 bytes from offset>; 7E 16 <0> for a firmware built without a manifest */
@@ -834,11 +845,13 @@ static void monitor(void)
                 fx_next = gp5_ms() + 20;
             } else if (!audio_on) {
                 audio_on = 1;                            /* every start-up setting is with the DSP: sound on */
+                board_sound_on();
                 if (gp5_link_running()) gp5_log("sound on (audio link: %u exchanges, %u lost)", (unsigned)gp5_link_blocks, (unsigned)gp5_link_lost);
                 else gp5_log("sound on");
             }
             if (!audio_on && (int32_t)(gp5_ms() - audio_wait) >= 0) {
                 audio_on = 1;
+                board_sound_on();
                 gp5_log("sound on after %u ms: the firmware still had settings to send", (unsigned)AUDIO_WAIT_MS);
             }
         }

@@ -22,7 +22,8 @@
  *  Charger present                    shift in 10, active low                   dump (0x14784)
  *  Battery power latch                not found; SAVE+GLOBAL hold power today   guessed (E27: see board_gp50.c)
  *  Run outputs                        shift out 0x3f18 cold, 0x3f9a at Run      dump (0x27d7c)
- *    bit 1 DSP side, 3 through DSP, 7 analog power, 4 mute                  dump strings; bit 4 guessed
+ *    bit 1 DSP side, 3 through DSP, 7 analog power, 4 main out mute         dump strings; bit 4: set with the
+ *                                                                               DSP mute, cleared at sound on (0x46414)
  *  A22                                DSP boot select, high (low: resident)     dump (loader 0x49a6, 0x5146); measured
  *  Ring LEDs                          shift out 8..13 (R 8/11, B 9/12, G 10/13) dump bits; colour order and
  *                                                                               active-low guessed (cold 0x3f)
@@ -105,6 +106,7 @@
 
 #define BOARD_PWM_LEDS 0
 #define BOARD_VOLUME_KNOB 0
+#define BOARD_PARA_LIST_DIR (-1)    /* owner, 12-08: PARA turned the values right but moved through lists the wrong way */
 #define BOARD_BOOT_GUARD 1
 #ifdef GP50_LOADER_PROBE                     /* bench builds: 7E 06 flash id and the other raw tools */
 #define BOARD_RAW_TOOLS 1
@@ -123,6 +125,7 @@
 #define BOARD_DSP_IMPL "gp50_audio.h"
 #define BOARD_DSP_UART 0x40006000u
 #define BOARD_CODEC_I2C 1             /* the DSP sets the codecs up and logs their NACKs (7E 14 2) */
+#define BOARD_CAPTURE 1               /* debug capture, 7E 1D..1F (tools/gp50_capture.py) */
 #define BOARD_CODEC_ADC 0x26          /* ES7243 wire address (7-bit 0x13) */
 #define BOARD_CODEC_DAC 0x10          /* ES8156 wire address (7-bit 0x08) */
 #define BOARD_CODEC_SDA (1u << 8)     /* DSP GPIO, bit-banged */

@@ -57,7 +57,7 @@ def param_names(fw):
     entries = re.findall(r'\b[PC]\(\s*([A-Z0-9_]+)\s*,\s*"([^"]*)"', t)
     names = [k for k, _ in entries]
     shown = {d.upper().replace(" ", "_"): k for k, d in entries}       # "Loop level" -> LOOP_LEVEL
-    choices = {k: c.split("|") for k, c in re.findall(r'\bC\(\s*([A-Z0-9_]+)\s*,\s*"[^"]*"\s*,\s*"[^"]*"\s*,\s*\d+\s*,\s*"([^"]*)"', t)}
+    choices = {k: c.split("|") for k, c in re.findall(r'\bC\(\s*([A-Z0-9_]+)\s*,\s*"[^"]*"\s*,\s*"[^"]*"\s*,\s*[^,"]+,\s*"([^"]*)"', t)}
     return names, choices, shown
 
 

@@ -308,6 +308,36 @@ static void handle(const uint8_t *p, uint32_t n) {
         break;
     }
 #endif
+#if BOARD_CAPTURE && defined(GP5_FIRMWARE) && defined(AUDIO_LEVEL)
+    case 0x7F08: {                    /* capture (audio.h): [source samples u32][record samples u32][tap: 0 out, 1 ADC]
+                                         [shift] -> [cmd][12][started u32][room, samples u32] */
+        uint32_t s = n >= 20 ? get32(p + 4) : CAP_N + 1u, r = n >= 20 ? get32(p + 8) : 0, room = CAP_N;
+        uint8_t f[12] = { 0x08, 0x7F, 12, 0 };
+        f[4] = s <= room && r <= room - s && get32(p + 16) <= 16u;
+        if (f[4]) { cap_src_len = s; cap_tap = get32(p + 12); cap_shift = get32(p + 16); cap_src_pos = 0; cap_pos = 0; cap_len = r; }
+        for (uint32_t i = 0; i < 4; i++) f[8 + i] = (uint8_t)(room >> (8 * i));
+        send_frame(f, sizeof f);
+        break;
+    }
+    case 0x7F09: {                    /* capture read: [from u32] -> [cmd][len][recorded u32][record length u32][<= 40 samples] */
+        uint8_t f[12 + 80] = { 0x09, 0x7F };
+        uint32_t from = n >= 8 ? get32(p + 4) : 0, k, v[2] = { cap_pos, cap_len };
+        for (k = 0; k < 8; k++) f[4 + k] = (uint8_t)(v[k / 4] >> (8 * (k % 4)));
+        for (k = 0; k < 40 && from + k < cap_pos; k++) {
+            uint16_t x = (uint16_t)CAP[cap_src_len + from + k];
+            f[12 + 2 * k] = (uint8_t)x; f[13 + 2 * k] = (uint8_t)(x >> 8);
+        }
+        f[2] = (uint8_t)(12 + 2 * k);
+        send_frame(f, 12 + 2 * k);
+        break;
+    }
+    case 0x7F0A:                      /* capture source: [at u32][samples i16...] -> ACK; ignored while a capture runs */
+        if (n >= 8 && cap_pos >= cap_len)
+            for (uint32_t k = 0, at = get32(p + 4); 9 + 2 * k < n && at + k < CAP_N; k++)
+                CAP[at + k] = (int16_t)(p[8 + 2 * k] | p[9 + 2 * k] << 8);
+        send_ack();
+        break;
+#endif
     case 0x6000: {                    /* version query: [cmd][len 12][1 u32][version u32], the control side waits for it */
         static const uint8_t r[12] = { 0x00, 0x60, 12, 0, 1, 0, 0, 0,
                                        (uint8_t)GP5_PLATFORM_VERSION, (uint8_t)(GP5_PLATFORM_VERSION >> 8),

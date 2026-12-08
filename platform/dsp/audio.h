@@ -282,6 +282,22 @@ static void tuner_fade(int32_t *bl, int32_t *br, const int32_t *dry) {
 }
 #endif
 
+#if BOARD_CAPTURE && defined(GP5_FIRMWARE) && defined(AUDIO_LEVEL)
+/* Debug capture (link commands 0x7F08..0x7F0A, tools/gp50_capture.py): the free end of the 128 KB bank holds 16-bit
+ * samples, a source the computer uploaded first, the recording after it. While a capture runs the source loops in
+ * place of the ADC, and each block's ADC input or output (what goes to the DAC) is recorded, >> (16 - shift). */
+extern uint32_t __code_ram_end[];
+#define CAP ((int16_t *)__code_ram_end)
+#define CAP_N ((0x1001E800u - (uint32_t)(uintptr_t)__code_ram_end) / 2u)
+static uint32_t cap_src_len, cap_len, cap_pos, cap_src_pos, cap_tap, cap_shift;
+static void cap_record(const int32_t *x) {
+    for (int i = 0; i < 64 && cap_pos < cap_len; i++) {
+        int32_t s = x[i] >> (16 - cap_shift);
+        CAP[cap_src_len + cap_pos++] = (int16_t)(s > 32767 ? 32767 : s < -32768 ? -32768 : s);
+    }
+}
+#endif
+
 /* Poll: when all 4 channels finished a block, arm the other half and pass the finished input
  * half straight to the finished output half (it plays one block later). Returns 1 per block. */
 #define GUITAR(i) BOARD_GUITAR(inL[i], inR[i])
@@ -324,6 +340,13 @@ static int audio_poll(void) {
             if (a > peak) peak = a;
             blk[i] = m;
         }
+#if BOARD_CAPTURE
+        const int capturing = cap_pos < cap_len;
+        if (capturing && cap_tap) cap_record(blk);
+        if (capturing && cap_src_len)
+            for (int i = 0; i < 64; i++, cap_src_pos = cap_src_pos + 1 < cap_src_len ? cap_src_pos + 1 : 0)
+                blk[i] = (int32_t)CAP[cap_src_pos] << 16;
+#endif
         if (dsp_quiet) {                                       /* before an update: plain passthrough */
             for (int i = 0; i < 64; i++) { bl[i] = blk[i]; br[i] = blk[i]; }
         } else {
@@ -368,6 +391,9 @@ static int audio_poll(void) {
             }
             g_now += d;
         }
+#if BOARD_CAPTURE
+        if (capturing && !cap_tap) cap_record((const int32_t *)outL);
+#endif
         uint32_t dt = REG(0xE0001004u) - t0;
         ST[29] = dt;                                           /* core cycles for this block */
         if (dt > ST[30]) ST[30] = dt;                          /* worst block since boot */

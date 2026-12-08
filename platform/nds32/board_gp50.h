@@ -19,6 +19,7 @@ void board_controls_init(void);
 void board_sample(void);
 void board_dispatch(void);
 void board_prepare_update(void);
+void board_sound_on(void);
 void board_analog_init(void);
 void board_poll(void);
 void board_leds(uint32_t colour);

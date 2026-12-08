@@ -57,6 +57,7 @@
 
 #define BOARD_PWM_LEDS 1
 #define BOARD_VOLUME_KNOB 1
+#define BOARD_PARA_LIST_DIR 1
 #define BOARD_BOOT_GUARD 0
 #define BOARD_RAW_TOOLS 1
 
@@ -70,6 +71,7 @@
 #define BOARD_DSP_IMPL "gp5_audio.h"
 #define BOARD_DSP_UART 0x40005000u
 #define BOARD_CODEC_I2C 0
+#define BOARD_CAPTURE 0
 #define BOARD_AIF_FIFOS AIF + 0x34u, AIF + 0x38u, AIF + 0x3Cu, AIF + 0x40u   /* in L, in R, out L, out R */
 #define BOARD_AIF_CFG4 0x7Fu
 #define BOARD_AIF_CFG8 0x3FFFu

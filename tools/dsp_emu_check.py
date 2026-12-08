@@ -43,6 +43,7 @@ def main():
     codecs.add_argument("--codec-26-nack", action="store_true", help="simulate NACKs from GP-50 wire address 0x26")
     codecs.add_argument("--codec-26-ready", type=float, metavar="MS",
                         help="cold boot: 0x26 NACKs for the first MS ms of DSP time (192 MHz, about 2 bytes per instruction)")
+    ap.add_argument("--capture", action="store_true", help="the debug capture (0x7F08..0x7F0A, gp50_capture.py)")
     a = ap.parse_args()
     image = Path(a.image).read_bytes()
     if (a.codec_nack or a.codec_26_nack or a.codec_26_ready is not None) and not a.gp50_raw:
@@ -162,6 +163,27 @@ def main():
         check("processes audio blocks", st(13) > blocks0, f"{st(13) - blocks0} blocks")
         check("outputs are not silent for a tone", max(map(abs, outl)) > 0 and max(map(abs, outr)) > 0,
               f"peak L {max(map(abs, outl)) / 2 ** 31:.3f} R {max(map(abs, outr)) / 2 ** 31:.3f}")
+    if a.capture:
+        def capture(src, n, tap, shift=0):
+            for at in range(0, len(src), 28):
+                if send(struct.pack("<HHI", 0x7F0A, 8 + 2 * len(src[at:at + 28]), at) + struct.pack(f"<{len(src[at:at + 28])}h", *src[at:at + 28])) != b"\x01\x04\x00\x14":
+                    return None
+            r = send(struct.pack("<HHIIII", 0x7F08, 20, len(src), n, tap, shift))
+            if len(r) < 16 or not r[8]: return None
+            run(3_000_000); got = []
+            while len(got) < n:
+                r = send(struct.pack("<HHI", 0x7F09, 8, len(got)))
+                if len(r) <= 16: return None
+                got += struct.unpack_from(f"<{(len(r) - 16) // 2}h", r, 16)
+            return got
+        src = [int(8000 * math.sin(2 * math.pi * k / 100)) for k in range(100)]
+        got = capture([], 256, 1, 4)
+        check("captures the ADC input, raised by 4 bits", got in ([max(-32768, min(32767, t >> 12)) for t in (tone * 3)[k:k + 256]] for k in (0, 64)),
+              got[:4] if got else "no capture")
+        mu.mem_write(IN_A, struct.pack("<128i", *[0] * 128))
+        got = capture(src, 256, 0)
+        check("plays the uploaded source and captures the output", got is not None and max(map(abs, got)) > 1000,
+              f"peak {max(map(abs, got))}" if got else "no capture")
     check("still no fault", st(3) == 0 and st(8) == 0, hex(st(3)) if st(3) else "")
     print("ALL OK" if ok else "FAILED")
     return 0 if ok else 1
