@@ -1,6 +1,7 @@
 /* GP-5 open platform: interrupt control and the handler table (entry code: start/vectors.S). */
 #include <nds32_intrinsic.h>
 #include "irq.h"
+#include "../../board/board.h"
 
 volatile uint32_t gp5_irq_stray = 0;
 
@@ -59,7 +60,7 @@ const gp5_irq_fn gp5_irq_table[GP5_IRQ_COUNT] = {
     [0 ... GP5_IRQ_COUNT - 1] = stray,
     [GP5_IRQ_TICK] = H(SystickInterrupt),
     [GP5_IRQ_UART0] = H(UART0_Interrupt),
-#ifndef GP50_BOARD
+#if BOARD_PWM_LEDS
     [GP5_IRQ_TIMER2] = H(Timer2Interrupt),
 #endif
     [13] = H(gp5_link_irq),

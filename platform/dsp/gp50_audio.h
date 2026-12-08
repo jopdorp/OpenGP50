@@ -1,4 +1,4 @@
-/* GP-50 pin mux and codec setup from the V1.0.5 DSP startup trace. */
+/* GP-50 DSP board (platform/board/gp50.h): clock, pin mux and codec set-up from the V1.0.5 DSP startup trace. */
 #define GP50_GPIO 0x40011000u
 #define CODEC_IN  REG(GP50_GPIO + 0x3Cu)
 #define CODEC_OE  REG(GP50_GPIO + 0x44u)
@@ -7,7 +7,7 @@
 #define CODEC_SDA (1u << 8)
 #define CODEC_SCL (1u << 9)
 
-static void gp50_dsp_pins(void)
+static void dsp_pins(void)
 {
     static const struct { uint8_t reg; uint32_t mask, bits; } mux[] = {
         {0x18, 0x77777777u, 0x33333333u}, {0x1c, 0x77777777u, 0x22222222u},
@@ -28,7 +28,7 @@ static void gp50_delay(unsigned ticks)
     __asm volatile("1: nop\n subs %0, #1\n bne 1b" : "+r"(ticks) :: "cc", "memory");
 }
 
-static void gp50_dsp_clock(void)
+static void dsp_clock(void)
 {
     /* V1.0.5 startup (0x58ec and 0x8eb6). Keep a PLL already set by the resident. */
     REG(0x4000E014u) = 1u;
@@ -111,7 +111,7 @@ static unsigned gp50_codecs_write(void)
     return nacks;
 }
 
-static int gp50_codecs_init(void)
+static int board_codecs_init(void)
 {
     CODEC_OE |= CODEC_SCL;
     CODEC_OE |= CODEC_SDA;
@@ -129,3 +129,14 @@ static int gp50_codecs_init(void)
     /* Stock runs audio when the 0x26 device is absent and 0x10 responds. */
     return nacks != 0x3ffu;
 }
+
+static void board_dsp_start(void)
+{
+    dsp_clock();
+    dsp_pins();
+    ST[13] = 0;   /* block count, DMA flags: the resident leaves them set */
+    ST[17] = 0;
+    ST[18] = 0;
+}
+
+static void board_audio_pads(void) {}

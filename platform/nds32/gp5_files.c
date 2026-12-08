@@ -13,7 +13,7 @@
 #include "gp5_firmware.h"
 #include "hal/flash.h"
 
-#ifdef GP50_BOARD
+#if !BOARD_HAS_FILES
 const uint8_t *gp5_file(uint32_t firm, const char *name, uint32_t *len)
 {
     (void)firm; (void)name; (void)len;

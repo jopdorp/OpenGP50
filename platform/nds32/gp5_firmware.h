@@ -22,12 +22,7 @@
 #define GP5_DEPRECATED(instead) __attribute__((deprecated(instead)))
 #endif
 
-#define GP5_SCREEN_W 160
-#ifdef GP50_BOARD
-#define GP5_SCREEN_H 128
-#else
-#define GP5_SCREEN_H 80
-#endif
+#include "../board/board.h"                /* GP5_SCREEN_W, GP5_SCREEN_H */
 
 /* ---- implemented by the firmware ---- */
 /* Every callback is optional: the platform has an empty default for each. All run in the main loop, so none of them may wait. */

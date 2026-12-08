@@ -25,7 +25,7 @@
 #include "gp5_fmt.h"
 #include "gp5_font.h"
 #ifdef GP50_BOARD
-#include "gp50_controls.h"
+#include "board_gp50.h"
 
 int gp50_expression_read_raw(unsigned *value) { (void)value; return 0; }
 int gp50_expression_set_range(unsigned heel, unsigned toe) { return gp50_expression_range_valid(heel, toe); }

@@ -504,7 +504,7 @@ def open_elf_tlb(andes, elf, gp50=False):
     match = re.search(r"^\s*([a-f0-9]+):[^\n]*\btlbop\b[^\n]*targetwrite", cache, re.M)
     if not match or "ex9.it" in disassembly:
         raise ValueError("expected an OpenGP5 app.elf linked without EX9 relaxation")
-    if gp50 and "<gp50_controls_init>:" not in disassembly:
+    if gp50 and "<board_controls_init>:" not in disassembly:
         raise ValueError("expected the GP-50 emulator app.elf")
     return int(match[1], 16)
 
@@ -591,10 +591,10 @@ commands
   set $pc = $lp
   continue
 end
-break *gp50_controls_prepare_update
+break *board_prepare_update
 commands
   silent
-  printf "UPDATE prepare %d\n", $acks == 3 && control_output == 0x3f9a
+  printf "UPDATE prepare %d\n", $acks == 3 && (control_output & 0xc0ff) == 0x9a
   set {{unsigned int}} 0x4000100c = 0x100
   set {{unsigned int}} 0x4000d0e0 = 0xffffffff
   set {{unsigned int}} 0x4000d100 = 0xffffffff
@@ -604,7 +604,7 @@ end
 break *gp5_delay_ms
 commands
   silent
-  printf "UPDATE wait %d %d\n", $r0, control_output == 0x3f98
+  printf "UPDATE wait %d %d\n", $r0, (control_output & 0xc0ff) == 0x98
   set $pc = $lp
   continue
 end

@@ -1,0 +1,104 @@
+/* Valeton GP-50 (board.h lists what a board defines). Control behaviour: platform/nds32/board_gp50.c,
+ * DSP behaviour: platform/dsp/gp50_audio.h, stock comparison: docs/platform/gp50-port.md.
+ *
+ * What is known and how. measured = seen working (or failing) on a GP-50 running our firmware;
+ * dump = read from the stock V1.0.5 update (disassembly or emulator trace), not yet seen on hardware;
+ * guessed = inferred, verify first at bring-up.
+ *
+ *  Item                               Value                                     Source
+ *  Panel size, controller             160 x 128, ST7735S-type, SPI port 0       measured (draws full screen)
+ *  Panel DC / CS / reset              A7 / A16 / B6                             measured
+ *  Panel orientation                  MADCTL 0xA8, RGB565, offset 0,0           measured (9504a5b)
+ *  Panel gamma, power, timing         BOARD_LCD_INIT values                     dump (0x47e48)
+ *  Backlight                          A24, timer 5 PWM, mux 0x400100F4 = 0xA    measured (lights)
+ *  Control shift chain                A17 load, A28 out, B4 in, B5 clock        measured (controls read)
+ *  Knobs L / M / R                    shift in 4/5, 0/1, 2/3, detent at 00      measured (direction 8edcfff)
+ *  PARA turn / push                   B2/B3, A15 active low                     measured
+ *  FS1 (A) / FS2 (B)                  shift in 14 / 15, active low              dump (0x14dac); FS1 measured
+ *  DRUM / EXIT / GLOBAL / SAVE        shift in 6 / 7 / 12 / 13, active low      dump (0x14dac)
+ *  EXP / external FS jack             ADC12 on A31, shift out 6 low = EXP slot  dump (0x49370)
+ *  EXP raw range                      heel 0, toe 200 of 4095                   dump (factory settings)
+ *  Battery voltage / current          ADC10 on A29 / ADC11 on A30               dump (0x47580, 0x14640)
+ *  Charger present                    shift in 10, active low                   dump (0x14784)
+ *  Battery power latch                not found; SAVE+GLOBAL hold power today   guessed (E27: see board_gp50.c)
+ *  Run outputs                        shift out 0x3f18 cold, 0x3f9a at Run      dump (0x27d7c)
+ *    bit 1 DSP side, 3 through DSP, 7 analog power, 4 mute                  dump strings; bit 4 guessed
+ *  A22                                output low, pull-up and pull-down on      dump (board init); effect guessed
+ *  Ring LEDs                          shift out 8..13 (R 8/11, B 9/12, G 10/13) dump bits; colour order and
+ *                                                                               active-low guessed (cold 0x3f)
+ *  Control-DSP link                   control UART0 A0/A1, DSP UART1, 460800    measured
+ *  MIDI jacks                         control UART1 A9/A10, 31250 baud          dump (unused by us)
+ *  DSP core clock                     ~191.9 MHz (PLL as stock)                 measured (block counts)
+ *  Audio                              44.1 kHz, 64-sample blocks, ~689/s        measured
+ *  I2S FIFOs in L/R, out L/R          0x5000000C/10, 0x50000014/18              measured (headphones play)
+ *  I2S config / enable                0x207F, 0x3FF0, 0x741F                    dump (0x7d20, 0x76b8)
+ *  ADC (guitar in)                    ES7243 at wire 0x26, left at unity        dump (register list); identity
+ *                                                                               guessed; NACKs at cold start
+ *  DAC + headphone driver             ES8156 at wire 0x10                       measured (ACKs)
+ *  Codec I2C                          bit-banged, DSP GPIO 8 SDA / 9 SCL        measured (0x10 ACKs)
+ *  Main 1/4" out                      ES8156 through a switched analog stage    guessed (no second DAC found)
+ *  Flash: loader / app                0x0..0xFFFF / 0x10000..0x162FFF           dump (stock app to 0x165338)
+ *  Flash: our journal                 0x163000..0x164FFF, inside the stock app  ours (stock reflash erases it)
+ *  Flash: stock data, keep out        0x176000, 0x190000, 0x1F3000, 0x1FF000,   dump
+ *                                     0x114000..0x1CFFFF (DSP assets, user IR)
+ *  DSP program section 0x63           0xB874 bytes, XIP from 0x4400             dump; longer sections guessed
+ *  Looper RAM                         0x29000000, 882,048 B used by stock        dump; physical size unknown
+ *  USB                                stock 84EF:018A, loader 84EF:018B          measured */
+#ifndef GP5_BOARD_GP50_H
+#define GP5_BOARD_GP50_H
+
+#define BOARD_NAME "GP-50"
+#define BOARD_CTL_IMPL "board_gp50.h"
+
+#define GP5_SCREEN_W 160
+#define GP5_SCREEN_H 128
+#define BOARD_LCD_DC  GP5_PIN(7)
+#define BOARD_LCD_CS  GP5_PIN(16)
+#define BOARD_LCD_RST GP5_PIN(6)     /* port B */
+#define BOARD_LCD_RST_OUT GP5_GPIO_B_OUT
+#define BOARD_LCD_PORT_A_PINS (BOARD_LCD_DC | BOARD_LCD_CS)
+#define BOARD_LCD_INIT \
+    0x11, 0, \
+    0xB1, 3, 0x05,0x3A,0x3A,  0xB2, 3, 0x05,0x3A,0x3A, \
+    0xB3, 6, 0x05,0x3A,0x3A,0x05,0x3A,0x3A,  0xB4, 1, 0x03, \
+    0xC0, 3, 0x62,0x02,0x04,  0xC1, 1, 0xC0,  0xC2, 2, 0x0D,0x00, \
+    0xC3, 2, 0x8D,0x6A,  0xC4, 2, 0x8D,0xEE,  0xC5, 1, 0x12, \
+    0xE0, 16, 0x03,0x1B,0x12,0x11,0x3F,0x3A,0x32,0x34,0x2F,0x2B,0x30,0x3A,0x00,0x01,0x02,0x05, \
+    0xE1, 16, 0x03,0x1B,0x12,0x11,0x32,0x2F,0x2A,0x2F,0x2E,0x2C,0x35,0x3F,0x00,0x00,0x01,0x05, \
+    0x36, 1, 0xA8,  0x3A, 1, 0x55,  0x2C, 0     /* 0xA8: both axes reversed in the panel, OpenGP5 draws unrotated */
+#define BOARD_LCD_X0 0
+#define BOARD_LCD_Y0 0
+#define BOARD_LCD_RESET_MS 130
+#define BOARD_LCD_SLEEP_OUT_MS 120
+#define BOARD_LCD_ON_AFTER_CLEAR 1   /* display on only after the panel RAM is cleared, as stock */
+
+#define BOARD_BACKLIGHT_MUX  0x400100F4u      /* A24: timer 5 output */
+#define BOARD_BACKLIGHT_MASK 0x0000000Fu
+#define BOARD_BACKLIGHT_PWM  0x0000000Au
+
+#define BOARD_APP_SIZE 0x153000      /* up to the journal */
+
+/* Writes are limited to the journal inside the stock app span. */
+#define BOARD_HAS_FILES 0
+#define GP5_FLASH_STORE      0x163000u
+#define GP5_FLASH_AREA       GP5_FLASH_STORE
+#define GP5_FLASH_AREA_SIZE  GP5_FLASH_STORE_SIZE
+
+#define BOARD_PWM_LEDS 0
+#define BOARD_VOLUME_KNOB 0
+#define BOARD_LOADER_VIA_RESET 0
+#define BOARD_RAW_TOOLS 0
+
+/* DSP */
+#define BOARD_DSP_IMPL "gp50_audio.h"
+#define BOARD_DSP_UART 0x40006000u
+#define BOARD_CODEC_I2C 1             /* the DSP sets the codecs up and logs their NACKs (7E 14 2) */
+#define BOARD_AIF_FIFOS AIF + 0x0Cu, AIF + 0x10u, AIF + 0x14u, AIF + 0x18u
+#define BOARD_AIF_CFG4 0x207Fu
+#define BOARD_AIF_CFG8 0x3FF0u       /* configured fields from stock 0x7d20 */
+#define BOARD_AIF_PREFILL 16
+#define BOARD_AIF_ENABLE 0x741Fu
+#define BOARD_AUDIO_CLOCK_CLEAR 4u   /* stock 0x788e selects the internal audio clock */
+#define BOARD_GUITAR(l, r) ((int32_t)(l))     /* stock V1.0.5 plays the ES7243 left input at unity */
+
+#endif

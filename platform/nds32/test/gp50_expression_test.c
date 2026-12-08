@@ -1,4 +1,4 @@
-#include "gp50_controls.h"
+#include "board_gp50.h"
 #include "gp5_firmware.h"
 #include "hal/adc.h"
 #include "hal/gpio.h"
@@ -17,6 +17,7 @@ void gp5_delay_ms(uint32_t ms) { (void)ms; assert(0); }
 int gp5_gpio_a_digital(unsigned pin) { (void)pin; return 0; }
 int gp5_gpio_b_digital(unsigned pin) { (void)pin; return 0; }
 void gp5_adc_init(void) { assert(0); }
+void gp5_spim_pins_port0(void) { assert(0); }
 int32_t gp5_adc_read(unsigned channel) { assert(channel >= 10 && channel <= 12); return adc[channel - 10]; }
 
 static void sample(int32_t raw, unsigned polls)

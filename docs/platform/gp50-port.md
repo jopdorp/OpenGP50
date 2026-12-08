@@ -185,6 +185,12 @@ peripherals, plus the link between the two CPUs.
 
 ## OpenGP5 GP-50 bring-up
 
+Everything that differs between the two pedals sits behind one board layer, chosen at build time by
+`GP50_BOARD=1`: the description in `platform/board/` (macros only, read by both processors, the linker
+script and the simulator; `gp50.h` lists each value's source), the control code in
+`platform/nds32/board_gp5.h` and `board_gp50.c`, and the DSP code in `platform/dsp/gp5_audio.h` and
+`gp50_audio.h`.
+
 The GP-50 build produces a control ELF and a raw DSP section for the emulators.
 The control test executes startup through LCD initialization and checks the
 command stream, display windows, backlight and control GPIO. The DSP test runs

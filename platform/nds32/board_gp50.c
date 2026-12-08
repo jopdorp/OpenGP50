@@ -1,7 +1,8 @@
-#include "gp50_controls.h"
+#include "board_gp50.h"
 #include "gp5_firmware.h"
 #include "hal/adc.h"
 #include "hal/gpio.h"
+#include "hal/spim.h"
 #include "hal/tick.h"
 
 #define LOAD GP5_PIN(17)
@@ -15,6 +16,7 @@
 #define COLD_OUTPUT 0x3f18u
 #define UPDATE_OUTPUT_BIT (1u << 1)
 #define RUN_OUTPUT_BITS (UPDATE_OUTPUT_BIT | (1u << 7))
+#define RING_LEDS 0x3f00u                 /* active low (cold 0x3f..): R 8/11, B 9/12, G 10/13, both rings alike */
 
 static const uint8_t encoder_bits[] = { 4, 0, 2 };
 static const uint8_t button_bits[] = { 6, 7, 12, 13, 15 };
@@ -31,6 +33,42 @@ static unsigned expression_raw, expression_filtered_q4, expression_last, express
 static unsigned expression_heel, expression_toe = GP50_EXPRESSION_DEFAULT_TOE, expression_reported;
 static int expression_sampled, expression_remap;
 extern void fw_gp50_expression(unsigned value) __attribute__((weak));
+__attribute__((weak)) void fw_gp50_encoder_turn(unsigned encoder, int detents) { (void)encoder; (void)detents; }
+__attribute__((weak)) void fw_gp50_button(unsigned button, int down) { (void)button; (void)down; }
+
+void board_init(void)
+{
+    /* V1.0.5 board init drives A22 low before enabling the Run outputs. */
+    const uint32_t a22 = GP5_PIN(22);
+    gp5_gpio_a_digital(22);
+    gp5_reg_bits_clear(GP5_GPIO_A_OUT, a22);
+    gp5_reg_bits_clear(GP5_GPIO_A_IE, a22);
+    gp5_reg_bits_set(GP5_GPIO_A_PU, a22);
+    gp5_reg_bits_set(GP5_GPIO_A_PD, a22);
+    gp5_reg_bits_set(GP5_GPIO_A_OE, a22);
+
+    /* SPIM on port 0 (A5/A6/A7), then A7 back to GPIO for DC; A24 (backlight) low until its PWM starts */
+    gp5_spim_pins_port0();
+    gp5_gpio_a_digital(7);
+    gp5_gpio_a_digital(16);
+    gp5_gpio_a_digital(24);
+    gp5_reg_bits_clear(GP5_GPIO_A_OUT, GP5_PIN(24));
+    gp5_reg_bits_clear(GP5_GPIO_A_IE, GP5_PIN(24));
+    gp5_reg_bits_clear(GP5_GPIO_A_PU, GP5_PIN(24));
+    gp5_reg_bits_set(GP5_GPIO_A_PD, GP5_PIN(24));
+    gp5_reg_bits_set(GP5_GPIO_A_OE, GP5_PIN(24));
+    gp5_reg_bits_set(GP5_GPIO_B_OUT, BOARD_LCD_RST);
+    gp5_reg_bits_set(GP5_GPIO_B_PU, BOARD_LCD_RST);
+    gp5_reg_bits_clear(GP5_GPIO_B_PD, BOARD_LCD_RST);
+    gp5_reg_bits_clear(GP5_GPIO_B_IE, BOARD_LCD_RST);
+    gp5_reg_bits_set(GP5_GPIO_B_OE, BOARD_LCD_RST);
+    gp5_reg_bits_set(GP5_GPIO_A_PU, BOARD_LCD_PORT_A_PINS);
+    gp5_reg_bits_clear(GP5_GPIO_A_PD, BOARD_LCD_PORT_A_PINS);
+    gp5_reg_bits_clear(GP5_GPIO_A_IE, BOARD_LCD_PORT_A_PINS);
+    gp5_reg_bits_set(GP5_GPIO_A_OE, BOARD_LCD_PORT_A_PINS);
+    gp5_reg_bits_set(GP5_GPIO_A_OUT, BOARD_LCD_DC);
+    gp5_reg_bits_set(GP5_GPIO_A_OUT, BOARD_LCD_CS);
+}
 
 /* V1.0.5 0x4851e. Shift the high output byte first and receive the low input
  * byte first. The duplicate writes retain the stock latch and clock timing. */
@@ -52,7 +90,7 @@ static uint16_t shift_controls(uint16_t output)
     return in;
 }
 
-void gp50_controls_init(void)
+void board_controls_init(void)
 {
     gp5_reg_bits_clear(GP5_GPIO_A_ANA_EN, DATA_OUT);
     gp5_gpio_a_digital(15);
@@ -84,7 +122,7 @@ void gp50_controls_init(void)
         encoders[i].ab = (gp50_control_input >> encoder_bits[i]) & 3u;
 }
 
-void gp50_controls_sample(void)
+void board_sample(void)
 {
     gp50_control_input = shift_controls(control_output);
     for (unsigned i = 0; i < sizeof encoder_bits; i++) {
@@ -94,7 +132,7 @@ void gp50_controls_sample(void)
     }
 }
 
-void gp50_controls_prepare_update(void)
+void board_prepare_update(void)
 {
     /* V1.0.5 clears and clocks out bit 1 twice, waiting 100 ticks after each. */
     control_output &= ~UPDATE_OUTPUT_BIT;
@@ -104,7 +142,7 @@ void gp50_controls_prepare_update(void)
     }
 }
 
-void gp50_controls_dispatch(void)
+void board_dispatch(void)
 {
     uint32_t now = gp5_ms();
     uint16_t pressed = (uint16_t)~gp50_control_input;
@@ -124,7 +162,7 @@ void gp50_controls_dispatch(void)
     }
 }
 
-void gp50_analog_init(void)
+void board_analog_init(void)
 {
     /* V1.0.5 0x47580: voltage ADC10/A29 and current ADC11/A30.
      * Shift bit 6 already selects expression ADC12/A31 when used. */
@@ -135,6 +173,22 @@ void gp50_analog_init(void)
 }
 
 gp50_status_t gp50_status(void) { return status; }
+
+void board_poll(void)
+{
+    gp50_power_poll();
+    gp50_expression_poll();
+}
+
+void board_leds(uint32_t colour)
+{
+    static const uint16_t bits[3] = { 0x0900u, 0x2400u, 0x1200u };   /* R, G, B on both rings */
+    uint16_t lit = 0;
+    if (!(colour & 0x01000000u)) lit = colour ? bits[1] | bits[2] : bits[0];   /* GP5_LED_ON mint, bypass red */
+    else for (unsigned i = 0; i < 3; i++)
+        if (((colour >> (8 * i)) & 0xffu) >= 8u) lit |= bits[i];    /* no PWM on the chain: on from a quarter */
+    control_output = (uint16_t)((control_output | RING_LEDS) & ~lit);
+}
 
 void gp50_power_poll(void)
 {

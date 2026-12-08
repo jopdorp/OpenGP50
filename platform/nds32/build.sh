@@ -23,7 +23,7 @@ BOARD=
 if [ "${GP50_BOARD:-0}" = 1 ]; then
   CF="$CF -DGP50_BOARD=1"
   LF="-Wl,--mno-ex9"
-  BOARD="$APP/gp50_controls.c"
+  BOARD="$APP/board_gp50.c"
 elif [ -n "${GP5_DEBUG_PEEK:-}" ]; then
   CF="$CF -DGP5_DEBUG_PEEK"
 fi

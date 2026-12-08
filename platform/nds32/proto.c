@@ -41,6 +41,7 @@
 #include "hal/clock.h"
 #include "usb_midi.h"
 #include "proto.h"
+#include "../board/board.h"
 
 
 #define REG32(a) (*(volatile uint32_t *)(a))
@@ -112,10 +113,10 @@ static int frame_done(void)
     if (body[1] == 0x01 && len == 2 && body[4] == 0x11 && body[5] == 0x6F) {
         static const uint8_t ack[3] = { 0x14, 0x08, 0x00 };
         bool sent = proto_reply(0x01, 0, ack, 3);
-#ifdef GP50_BOARD
-        if (!sent) return PROTO_NONE;
-#else
+#if BOARD_LOADER_VIA_RESET
         (void)sent;
+#else
+        if (!sent) return PROTO_NONE;
 #endif
         return PROTO_TO_LOADER;
     }

@@ -41,12 +41,9 @@
 #define LOGW ((volatile uint32_t *)0x20007000u)
 #define LOG_MAX 480u
 #define MAGIC 0x21355047u
-#ifdef GP50_BOARD
-#define UART_DSP 0x40006000u
-#include "gp50_audio.h"
-#else
-#define UART_DSP 0x40005000u
-#endif
+#include "../board/board.h"
+#include BOARD_DSP_IMPL
+#define UART_DSP BOARD_DSP_UART
 #define UART_CLK 96000000u
 #define BAUD 460800u
 #define DSP_VERSION 0x01010006u /* "V106" */
@@ -275,7 +272,7 @@ static void handle(const uint8_t *p, uint32_t n) {
         for (uint32_t i = 0; i < 20; i++) r[4 + i] = (uint8_t)(v[i / 4] >> (8 * (i % 4)));
         if (n >= 8 && get32(p + 4) == 1u) { ST[30] = 0; ST[31] = 0; }   /* [1]: start the worst and late counts again */
         send_frame(r, sizeof r);
-#if defined(GP50_BOARD) && defined(AUDIO_PASSTHROUGH)
+#if BOARD_CODEC_I2C && defined(AUDIO_PASSTHROUGH)
         if (n >= 8 && get32(p + 4) == 2u)
             gp5_log("audio codec NACK=%03x blocks=%lu DMA raw=%08lx pending=%lx", gp50_codec_nacks,
                     (unsigned long)ST[13], (unsigned long)REG(ADMA + 0x1C), (unsigned long)a_done);
@@ -289,7 +286,7 @@ static void handle(const uint8_t *p, uint32_t n) {
                                        (uint8_t)(GP5_PLATFORM_VERSION >> 16), (uint8_t)(GP5_PLATFORM_VERSION >> 24) };
         send_frame(r, sizeof r);
         ST[7]++;
-#if defined(GP50_BOARD) && defined(AUDIO_PASSTHROUGH)
+#if BOARD_CODEC_I2C && defined(AUDIO_PASSTHROUGH)
         if (ST[7] == 1 && gp50_codec_nacks) gp5_log("audio codec NACK=%03x", gp50_codec_nacks);
 #endif
 #ifdef GP5_FW_ID
@@ -334,10 +331,7 @@ void resp_main(void) {
     ST[26] = 0;
     ST[29] = 0; ST[30] = 0; ST[31] = 0;
 
-#ifdef GP50_BOARD
-    gp50_dsp_clock();
-    gp50_dsp_pins();
-#endif
+    board_dsp_start();
     REG(UART_DSP + 0x10) = (UART_CLK + BAUD * 8u) / (BAUD * 16u) - 1u;
     REG(UART_DSP + 0x08) = 0x202Eu;
     REG(UART_DSP + 0x04) = 0x703u;
@@ -351,18 +345,13 @@ void resp_main(void) {
     REG(0xE000E010u) = 5u;
 
 #ifdef AUDIO_PASSTHROUGH
-#ifdef GP50_BOARD
-    ST[13] = 0;
-    ST[17] = 0;
-    ST[18] = 0;
-    audio_init();
-    int codecs_ready = gp50_codecs_init();
-    if (!codecs_ready) REG(AIF) = 0;
-#else
 #ifdef AUDIO_SPI1
     spi1_init();
 #endif
     audio_init();
+#if BOARD_CODEC_I2C
+    int codecs_ready = board_codecs_init();
+    if (!codecs_ready) REG(AIF) = 0;                 /* no codec answered: the audio interface stays off */
 #endif
 #endif
     uint8_t *const buf = (uint8_t *)0x20006C00u;
@@ -371,7 +360,7 @@ void resp_main(void) {
     for (;;) {
         ST[1]++;
 #ifdef AUDIO_PASSTHROUGH
-#ifdef GP50_BOARD
+#if BOARD_CODEC_I2C
         if (codecs_ready)
 #endif
         audio_poll();

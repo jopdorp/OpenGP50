@@ -15,6 +15,7 @@
 #include <stdint.h>
 #include "usb.h"
 #include "tick.h"
+#include "../../board/board.h"
 #include "../start/irq.h"
 
 #define R32(a) (*(volatile uint32_t *)(a))
@@ -208,8 +209,9 @@ int gp5_usb_bulk_send(unsigned ep, const uint8_t *buf, int len, uint32_t ms)
     unsigned idx = ep & 0xFu, n;
 
     INDEX = (uint8_t)idx;
-#ifdef GP50_BOARD
-    /* A timed-out packet can still be in the FIFO. Wait for a later call after the host drains it. */
+#if !BOARD_LOADER_VIA_RESET
+    /* A timed-out packet can still be in the FIFO: wait for a later call after the host drains it, so the loader
+     * jump follows an acknowledgement the host really took (proto.c). */
     if (CSR8 & 0x3u) return GP5_USB_FAILED;
 #endif
     do {

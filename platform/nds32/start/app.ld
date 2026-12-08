@@ -1,16 +1,12 @@
 /* GP-5 open platform: memory layout of the control processor's app.
  * Flash: the app slot starts at 0x10000 (below it is the factory loader, never written).
  * RAM: 0x20000000..0x20048000; the stack is below 0x20004000, data and zeroed data above it. */
+#include "../../board/board.h"
 ENTRY(_start)
 
 MEMORY
 {
-#if GP50_BOARD == 1
-    /* GP-50 reserves two journal sectors starting at 0x163000. */
-    APP (rx)  : ORIGIN = 0x00010000, LENGTH = 0x153000
-#else
-    APP (rx)  : ORIGIN = 0x00010000, LENGTH = 0x168000
-#endif
+    APP (rx)  : ORIGIN = 0x00010000, LENGTH = BOARD_APP_SIZE
     RAM (rwx) : ORIGIN = 0x20004000, LENGTH = 0x44000 - 0x20   /* the top 32 bytes: the hand-over mark (main.c) */
 }
 
