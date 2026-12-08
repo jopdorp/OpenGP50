@@ -132,6 +132,13 @@ static int board_codecs_init(void)
 
 static void board_dsp_start(void)
 {
+#ifdef GP50_SFI_STOCK
+    /* Bench build (E23: a slot costs ~3.9 cycles running from flash): the flash controller set-up stock's init makes
+     * at 0x8ab0..0x8ac2, in its order; meaning unknown (a fetch cache or prefetch window is the guess). */
+    REG(0x40050034u) |= 8u;
+    REG(0x4005004Cu) = 0x40000u;
+    REG(0x40050034u) = 0x400u;
+#endif
     dsp_clock();
     dsp_pins();
     ST[13] = 0;   /* block count, DMA flags: the resident leaves them set */

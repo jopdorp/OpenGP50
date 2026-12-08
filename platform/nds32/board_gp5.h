@@ -1,5 +1,13 @@
-/* GP-5 control board, compiled into main.c (its helpers out_pin, delay_ms; static so the GP-5 image stays as
- * it was before the board seam). The interface is the one board_gp50.h declares for the GP-50. */
+/* GP-5 control board, compiled into main.c (it uses main.c's delay_ms; static, so the GP-5 image is upstream's byte for byte).
+ * The interface is the one board_gp50.h declares for the GP-50. */
+
+/* one port-A pin (given as its bit) as a plain digital pad, pad settings as stock: hal/gpio.c */
+static void out_pin(uint32_t mask)
+{
+    unsigned n = 0;
+    while (!(mask & 1u)) { mask >>= 1; n++; }
+    gp5_gpio_a_digital(n);
+}
 
 static void board_init(void)
 {

@@ -61,7 +61,8 @@ mkdir -p "$(dirname "$OUT")"
 
 echo "== DSP firmware"
 if [ "$GP50" = 1 ]; then
-  python3 platform/dsp/build.py "$TMP/dsp.bin" --gp50-raw --src responder.c --firmware "$FWDIR"
+  python3 platform/dsp/build.py "$TMP/dsp.bin" --gp50-raw --src responder.c --firmware "$FWDIR" \
+    ${GP50_SFI_STOCK:+-D GP50_SFI_STOCK}         # GP-50 bench build: the flash controller set up as stock
 else
   python3 platform/dsp/build.py "$TMP/dsp.bin" --src responder.c --firmware "$FWDIR" \
     -D AUDIO_PASSTHROUGH -D AUDIO_LEVEL -D RESIDENT_TICK_PATCH

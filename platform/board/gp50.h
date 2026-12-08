@@ -32,9 +32,13 @@
  *  Audio                              44.1 kHz, 64-sample blocks, ~689/s        measured
  *  I2S FIFOs in L/R, out L/R          0x5000000C/10, 0x50000014/18              measured (headphones play)
  *  I2S config / enable                0x207F, 0x3FF0, 0x741F                    dump (0x7d20, 0x76b8)
- *  ADC (guitar in)                    ES7243 at wire 0x26, left at unity        dump (register list); identity
- *                                                                               guessed; NACKs at cold start
- *  DAC + headphone driver             ES8156 at wire 0x10                       measured (ACKs)
+ *  ADC (guitar in)                    ES7243 at wire 0x26, left at unity        dump (register list); address as
+ *                                                                               the ES7243 PB p.4 (AD1=AD0=0);
+ *                                                                               NACKs at cold start; register
+ *                                                                               values from ESP-ADF (no map in PB)
+ *  DAC + headphone driver             ES8156 at wire 0x10, hardware mode        measured (ACKs); address ES8156 PB
+ *                                     (stock writes only 0x13)                  p.8 (CE=0); hardware mode default
+ *                                                                               p.7, needs AVDD > 3 V p.10
  *  Codec I2C                          bit-banged, DSP GPIO 8 SDA / 9 SCL        measured (0x10 ACKs)
  *  Main 1/4" out                      ES8156 through a switched analog stage    guessed (no second DAC found)
  *  Flash: loader / app                0x0..0xFFFF / 0x10000..0x162FFF           dump (stock app to 0x165338)
@@ -50,7 +54,12 @@
  *  Audio link, DSP SPI1 pins          in the mux values of gp50_audio.h          dump; which pins not decoded
  *  Audio clock at 48 kHz              same two clock words as the GP-5           dump (0x785c); 44.1 measured
  *  Control low RAM 0x20000000..2FFF   free for .lowram (log, store)              guessed (same chip as the GP-5)
- *  Control flash chip, erase suspend  hal/flash.c 1.1 suspends erases            guessed (JEDEC id unread) */
+ *  Control flash chip, erase suspend  hal/flash.c 1.1 suspends erases            guessed (JEDEC id unread)
+ *  DSP flash controller (SFI)         stock init 0x8ab0: +0x34 |= 8, +0x4C =    dump; meaning guessed (fetch cache
+ *                                     0x40000, +0x34 = 0x400; ours: off unless   or prefetch); GP50_SFI_STOCK
+ *                                     GP50_SFI_STOCK                            bench build
+ *  Control chip DACs (DAC0/DACX)      stock clears 0x4002E05C bits 0,1,3 and     dump; GP50_DAC_OFF bench build
+ *                                     0x4002E068 bit 0; ours: off only with flag */
 #ifndef GP5_BOARD_GP50_H
 #define GP5_BOARD_GP50_H
 

@@ -68,16 +68,6 @@ static void delay_ms(unsigned ms)
     while (n--) { __asm__ volatile(""); }
 }
 
-/* one port-A pin (given as its bit) as a plain digital pad, pad settings as stock: hal/gpio.c */
-static void out_pin(uint32_t mask)
-{
-    unsigned n = 0;
-    while (!(mask & 1u)) { mask >>= 1; n++; }
-    gp5_gpio_a_digital(n);
-}
-
-#include BOARD_CTL_IMPL
-
 /* 0x48590 + 0x485ec: backlight = TIMER5 PWM on A10, duty in percent */
 static void backlight(unsigned percent)
 {
@@ -255,6 +245,8 @@ static void midi_send(uint8_t status, uint8_t d1, uint8_t d2)
 
 static uint8_t sat8(uint32_t v) { return v > 255 ? 255 : (uint8_t)v; }
 
+
+#include BOARD_CTL_IMPL
 
 /* Host commands 7E 01 .. 7E 05 (proto.c); the request is in proto_req. */
 #if BOARD_RAW_TOOLS

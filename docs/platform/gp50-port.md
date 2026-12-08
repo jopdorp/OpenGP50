@@ -191,6 +191,12 @@ script and the simulator; `gp50.h` lists each value's source), the control code 
 `platform/nds32/board_gp5.h` and `board_gp50.c`, and the DSP code in `platform/dsp/gp5_audio.h` and
 `gp50_audio.h`.
 
+`tools/gp50_control_screens.py control.elf outdir` boots the GP-50 control image in the Andes simulator past
+USB start-up (DSP link, USB and the clock stubbed), turns the left and middle knobs and presses FS2 and FS1 on the
+shift chain, and saves the panel as boot.png, main.png, knobs.png and footswitches.png. Bench builds:
+`GP50_DAC_OFF=1` turns the control chip's DACs off as stock does, `GP50_SFI_STOCK=1` sets the DSP's flash controller
+up as stock does; both are off by default.
+
 The GP-50 build produces a control ELF and a raw DSP section for the emulators.
 The control test executes startup through LCD initialization and checks the
 command stream, display windows, backlight and control GPIO. The DSP test runs
