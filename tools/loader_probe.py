@@ -72,7 +72,7 @@ def row(v, result, seconds, rec, dsp):
             f"mark {rec[3]:#x}  {ram}  DSP at start {rec[7]:#x}  DSP now {now}")
 
 
-def run(image, variants, out, usb, clock, say):
+def run(image, variants, out, usb, clock, say, copy=True):
     sections = flash.candidate(image)
     want = iterate.identity(dict(sections)[0x62])
     kind, device = usb.find()
@@ -84,7 +84,8 @@ def run(image, variants, out, usb, clock, say):
         got = flash.app_status(link, flash.Timing.reply)
         if not got or got[2:] != want or got[0] != 0:
             raise Problem(f"the pedal must run the probe image {want[2]}, confirmed; it answered {got}")
-        dump_loader(link, out / "loader-0000-ffff.bin", say)
+        if copy:
+            dump_loader(link, out / "loader-0000-ffff.bin", say)
         rows = [row(0, "start", 0.0, record(link), dsp_version(link))]
     finally:
         link.close()
@@ -176,6 +177,7 @@ def main(argv=None):
     parser.add_argument("image", type=Path)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--variants", default=",".join(map(str, ORDER)))
+    parser.add_argument("--no-copy", action="store_true", help="skip the loader copy (if a read of 0x0-0xFFFF hung the app)")
     parser.add_argument("--dry-run", type=Path, metavar="EMULATOR_TRACE")
     parser.add_argument("--dry-loader", type=int, default=0, help="dry run: the variant that reaches the loader")
     args = parser.parse_args(argv)
@@ -188,8 +190,9 @@ def main(argv=None):
             pedal = Replay(args.dry_run, args.image, args.dry_loader)
             pedal.left = -10.0
             flash.Timing.reply = 0.0
-            return run(args.image, variants, args.out, pedal, pedal, print)
-        return run(args.image, variants, args.out, iterate.Usb(), iterate.Clock, lambda line: print(line, flush=True))
+            return run(args.image, variants, args.out, pedal, pedal, print, not args.no_copy)
+        return run(args.image, variants, args.out, iterate.Usb(), iterate.Clock, lambda line: print(line, flush=True),
+                   not args.no_copy)
     except (OSError, EOFError, Problem, ValueError) as error:
         print(f"FAIL  {error}", flush=True)
         return 1
