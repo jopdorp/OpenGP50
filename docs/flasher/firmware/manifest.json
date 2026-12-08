@@ -2,17 +2,17 @@
  {
   "file": "GP-5_tremolo.bin",
   "title": "Tremolo (example)",
-  "description": "The volume rises and falls. The example firmware: turn PARA to pick rate, depth, shape or preset, click to adjust, hold to save; the foot switch turns it on and off.",
-  "version": "v1.1.0 (OpenGP5 0.8.0)",
-  "sha256": "dcfe01f19e45064c05b3c1e993ec1b123560fd3d3b6a3180d3d86f9881395f8e",
+  "description": "The volume rises and falls. The example firmware: turn PARA to pick rate, depth, shape or preset, click to adjust, hold to save; tap the foot switch to turn it on and off, hold it for the tuner. Bluetooth MIDI, USB audio.",
+  "version": "v1.3.0 (OpenGP5 1.1.0)",
+  "sha256": "ae92a73eff2d6d0046400711395615859b9b8fb3b61a04a9b2d35461b8215691",
   "id": "tremolo"
  },
  {
   "file": "GP-5_dreamcatcher.bin",
   "title": "Dreamcatcher",
-  "description": "Ambient looper, glitch delay with grains and pitch shifting, and reverb, free or in time with a tempo. 8 presets. Source: github.com/OpenGP5/Dreamcatcher.",
-  "version": "v1.4.0 (OpenGP5 0.8.0)",
-  "sha256": "caba2a3b43cefc05008f38dd2bd1824e22a81933388a11a88c612efc264d09ab",
+  "description": "Ambient looper, glitch delay with grains and pitch shifting, and reverb, free or in time with a tempo. 8 presets, a tuner, Bluetooth MIDI, USB audio. Source: github.com/OpenGP5/Dreamcatcher.",
+  "version": "v1.6.0 (OpenGP5 1.1.0)",
+  "sha256": "5474980dd0836f9fde3d52b7f7fde2906fd6bb676c222be2858bdd8a11dabcbd",
   "id": "dreamcatcher"
  }
 ]

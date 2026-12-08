@@ -5,10 +5,9 @@
 <p align="center"><b>Open firmware for the Valeton GP-5 guitar pedal, written from scratch, and a framework for writing your own.</b></p>
 
 <p align="center">
-  <a href="https://github.com/OpenGP5/OpenGP5/releases"><img alt="Version 0.8.0-alpha" src="https://img.shields.io/badge/version-0.8.0--alpha-3cc0c1?style=flat-square"></a>
+  <a href="https://github.com/OpenGP5/OpenGP5/releases"><img alt="Version 1.1.0" src="https://img.shields.io/badge/version-1.1.0-3cc0c1?style=flat-square"></a>
   <img alt="Builds on macOS, Linux and Windows" src="https://img.shields.io/badge/builds%20on-macOS%20%7C%20Linux%20%7C%20Windows-5b6b7b?style=flat-square">
   <a href="LICENSE"><img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-3ee8b5?style=flat-square"></a>
-  <img alt="Status: alpha" src="https://img.shields.io/badge/status-alpha-e8590c?style=flat-square">
 </p>
 
 <p align="center">
@@ -26,8 +25,9 @@ a small framework for writing your own: your sound, your screen, your controls, 
 comes from Valeton or the chip vendor, and you can always go back to Valeton's firmware.
 
 > [!NOTE]
-> **Alpha.** OpenGP5 has run on several GP-5s, with no problem reported. Expect rough edges, and expect interfaces
-> to change before 1.0. Read [Before you flash](https://opengp5.github.io/docs/get-started/safety/) first.
+> **Before you flash.** OpenGP5 has run on several GP-5s. Some pedals have a fault in the DSP's updater that can stop a
+> flash and needs a debug adapter to fix. Read [Before you flash](https://opengp5.github.io/docs/get-started/safety/)
+> first.
 
 ## Try it
 
@@ -40,9 +40,19 @@ needs compilers:
 | [Dreamcatcher](https://github.com/OpenGP5/Dreamcatcher) | Ambient textures: a micro-looper, a glitch delay that smears into reverb, grains |
 | [Tremolo](firmwares/tremolo/) | The example firmware: small enough to read in one sitting |
 
+<p align="center"><img src="docs/assets/readme-firmwares.webp" alt="The pedal's screen running NAM Loader (the capture Crunch), Dreamcatcher (the wet channel's TIME at 436 ms) and the tremolo (its RATE, DEPTH, SHAPE and PRESET menu)" width="820"></p>
+
 Flash them with **[OpenGP5 Launchpad](https://github.com/OpenGP5/Launchpad)**, the desktop app (it also loads
 captures, edits presets and backs up the pedal), or with the **[web flasher](https://opengp5.github.io/flasher/)**
 in Chrome, Edge or Opera. Step by step: [Get started](https://opengp5.github.io/docs/get-started/).
+
+<p align="center"><img src="docs/assets/readme-launchpad.webp" alt="OpenGP5 Launchpad's Tones page: NAM Loader's captures and IRs, one capture's input level, gate and EQ, and the pedal drawn with its screen" width="820"></p>
+
+Firmwares with Bluetooth (Dreamcatcher, the tremolo) can be played from a phone, too: the
+**[phone remote](https://opengp5.github.io/remote/)** is a web page that switches presets and turns every setting.
+And every firmware built on 1.0 makes the pedal a [USB audio interface](https://opengp5.github.io/docs/get-started/usb-audio/).
+
+<p align="center"><img src="docs/assets/readme-remote.webp" alt="The phone remote: Dreamcatcher's presets as pads and its settings as knobs, in dark and light, and the tremolo" width="640"></p>
 
 ## Write your own
 
@@ -76,16 +86,74 @@ in its own repository, built and tested by GitHub on every push, use the
 ### How a firmware fits together
 
 ```mermaid
-flowchart LR
-    pc["Computer: Launchpad or gp5tool.py"] -- "USB-MIDI" --> ctl
-    subgraph pedal["Valeton GP-5"]
-        ctl["Control processor (BP1048)<br/>your fw_draw, fw_foot_down, fw_para_turn<br/>platform: drivers, USB-MIDI, screen, storage"]
-        dsp["DSP (Cortex-M4F)<br/>your fw_process, fw_param<br/>platform: audio in and out, maths"]
-        ctl -- "parameters (params.h)" --> dsp
-        dsp <-- "audio link: words each way per block" --> ctl
+---
+config:
+  look: classic
+  layout: elk
+  theme: "base"
+  fontFamily: "Atkinson Hyperlegible Next, system-ui, sans-serif"
+  themeVariables:
+    darkMode: true
+    background: "#090705"
+    fontFamily: "Atkinson Hyperlegible Next, system-ui, sans-serif"
+    fontSize: "15px"
+    primaryColor: "#17151b"
+    primaryTextColor: "#fffbfd"
+    primaryBorderColor: "#3cc0c1"
+    secondaryColor: "#17151b"
+    tertiaryColor: "#0f0f1a"
+    mainBkg: "#17151b"
+    nodeBorder: "#3cc0c1"
+    lineColor: "#3cc0c1"
+    textColor: "#fffbfd"
+    titleColor: "#fffbfd"
+    clusterBkg: "#0f0f1a"
+    clusterBorder: "#2c3036"
+    edgeLabelBackground: "#090705"
+  themeCSS: ".nodeLabel em { color: #9fe6e6; font-style: normal; } .nodeLabel strong { color: #fff; } .edgeLabel p, .edgeLabel span { color: #9fe6e6; font-size: 14px; }"
+  flowchart:
+    curve: "basis"
+    padding: 18
+    nodeSpacing: 48
+    rankSpacing: 64
+    wrappingWidth: 300
+    htmlLabels: true
+---
+%% Keep the original architecture and details; use orthogonal routing to separate links.
+flowchart TB
+    subgraph chart[" "]
+        direction TB
+        pc(["`**Computer**
+
+Launchpad or gp5tool.py`"])
+        guitar(["Guitar in"])
+
+        subgraph pedal["<div style='width:360px;text-align:left'>Valeton GP-5</div>"]
+            direction TB
+            ctl["`**Control processor · BP1048**
+
+_Your code:_ fw_draw, fw_foot_down, fw_para_turn
+
+_The platform:_ drivers, USB-MIDI, screen, controls and storage`"]
+            dsp["`**DSP · Cortex-M4F**
+
+_Your code:_ fw_process, fw_param
+
+_The platform:_ audio in and out, maths`"]
+
+            ctl -- "Settings<br/>params.h" --> dsp
+            ctl <-- "Audio link<br/>words each way<br/>per block" --> dsp
+        end
+
+        pc -- "USB-MIDI" --> ctl
+        guitar --> dsp
+        dsp --> out(["Out L / R"])
     end
-    guitar(["Guitar in"]) --> dsp
-    dsp --> out(["Out L / R"])
+
+    classDef default fill:#17151b,stroke:#3cc0c1,color:#fffbfd,stroke-width:1.5px,rx:10,ry:10;
+    style chart fill:#090705,stroke:#2c3036,rx:14,ry:14;
+    style pedal fill:#090705,stroke:#2c3036,color:#9fe6e6,rx:14,ry:14;
+    linkStyle default stroke:#3cc0c1,stroke-width:1.5px;
 ```
 
 You write a manifest (`firmware.json`), your settings (`params.h`), the sound (`dsp/firmware.h`) and the controls

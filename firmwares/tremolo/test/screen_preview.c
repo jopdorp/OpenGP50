@@ -10,9 +10,11 @@ void gp5_led(uint32_t c) { (void)c; }
 static uint32_t ms; uint32_t gp5_ms(void) { return ms; }
 static unsigned knob; unsigned gp5_knob(void) { return knob; }
 const char *fw_name(void) { return "tremolo"; }
+int gp5_tuner_show(void) { return 1; }               /* (the tuner's own screen: tools/simulate.py) */
 static struct { uint32_t id; unsigned len; uint8_t d[1024]; } recs[32]; static unsigned nrec;
 unsigned gp5_store_load(uint32_t id, void *d, unsigned m) { for (unsigned i = 0; i < nrec; i++) if (recs[i].id == id) { memcpy(d, recs[i].d, recs[i].len < m ? recs[i].len : m); return recs[i].len; } return 0; }
 int gp5_store_save(uint32_t id, const void *s, unsigned l) { unsigned i; for (i = 0; i < nrec && recs[i].id != id; i++) {} if (i == nrec) nrec++; recs[i].id = id; recs[i].len = l; memcpy(recs[i].d, s, l); return 0; }
+int fw_save_ok(void) { return 1; }                  /* (1.1: the platform's weak default is left out here) */
 #include "../nds32/firmware.c"
 #include "gp5_params.c"
 #include "gp5_ui.c"
@@ -36,6 +38,6 @@ int main(int argc, char **argv)
     fw_para_turn(2); fw_para_click(); fw_para_turn(1); fw_para_hold(); shot(argv[1], "4_saved");
     ms += 2000; shot(argv[1], "5_preset_row");
     fw_para_click(); fw_para_turn(-2); fw_para_click(); fw_para_turn(3); fw_para_click(); fw_para_turn(2); shot(argv[1], "6_changed_since_preset");
-    fw_foot_down(); fw_para_click(); shot(argv[1], "7_off");
+    fw_foot_down(); fw_foot_up(); fw_para_click(); shot(argv[1], "7_off");
     (void)argc; return 0;
 }

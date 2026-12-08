@@ -3,7 +3,7 @@
  * script and the computer simulator read the same description.
  *
  * A board header defines:
- *   BOARD_NAME                         product name in USB strings
+ *   BOARD_USB_MAKER/PRODUCT/MIDI       USB strings
  *   BOARD_CTL_IMPL, BOARD_DSP_IMPL     the board's control and DSP code (platform/nds32, platform/dsp)
  *   GP5_SCREEN_W, GP5_SCREEN_H         panel size in pixels
  *   BOARD_LCD_DC/CS/RST, BOARD_LCD_RST_OUT, BOARD_LCD_PORT_A_PINS

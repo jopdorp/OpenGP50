@@ -13,7 +13,21 @@ const STOCK_V106 = { 0x63: [0x3688, 0xC348], 0x67: [0x27A5, 0x55028], 0x66: [0x2
 
 export const MODE_OPEN = "open firmware", MODE_STOCK = "stock firmware", MODE_LOADER = "update mode";
 export const MODE_SILENT = "firmware that does not answer";
-const OPEN_PORT = "GP-5 Open FW", ANY_PORT = "GP-5";
+// The open firmware's port: "OpenGP5" from 1.0, "GP-5 Open FW" before. Valeton's firmware and the loader: "GP-5".
+const OPEN_PORTS = ["OpenGP5", "GP-5 Open FW"], ANY_PORT = "GP-5";
+// A name in a port name, not followed by a digit: "GP-5" is in "GP-5 2" and "GP-5:GP-5 MIDI 1 16:0", not in "GP-50"
+// (Valeton's GP-50, reported by jopdorp)
+export const hasName = (name, n) => new RegExp(n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?!\\d)").test(name);
+export const isBluetooth = (name) => !!name && name.includes("Bluetooth");
+// The open firmware's USB port (a Bluetooth port's name holds "OpenGP5" too: not that one)
+export const isOpenPort = (name) => !!name && !isBluetooth(name) && OPEN_PORTS.some((p) => hasName(name, p));
+// Any GP-5 on USB: the open firmware, Valeton's or the loader ("GP-5")
+export const isPedalPort = (name) => !!name && !isBluetooth(name) && (isOpenPort(name) || hasName(name, ANY_PORT));
+// The pedal over Bluetooth MIDI: macOS names the port after the pedal, "OpenGP5 Bluetooth" ("GP-5 Bluetooth" before 1.0)
+const isPedalBluetooth = (name) => isBluetooth(name) && (hasName(name, "OpenGP5") || hasName(name, "GP-5"));
+// bluetoothFirst: use the pedal's Bluetooth port even while USB is connected too (testing Bluetooth on a pedal that
+// takes its power from USB; Launchpad: GP5_BLUETOOTH_FIRST=1 npm start)
+export const options = { bluetoothFirst: false };
 export const RECOVERY = "Recovery: unplug the pedal, hold the foot switch and the PARA knob, plug it back in: the screen shows " +
   "a red warning, \"When updating Please don't shut down!\" (update mode). Then flash again. The factory loader is never overwritten.";
 
@@ -180,9 +194,13 @@ async function ask(link, payload, want, timeout) {
 // [name, mode] of the connected pedal, or [null, null].
 export async function find(ports) {
   const names = await ports.names();
-  let name = names.find((n) => n.includes(OPEN_PORT));
+  let name = options.bluetoothFirst && names.find(isPedalBluetooth);
   if (name) return [name, MODE_OPEN];
-  name = names.find((n) => n.includes(ANY_PORT));
+  name = names.find(isOpenPort);
+  if (name) return [name, MODE_OPEN];
+  name = names.find(isPedalBluetooth);                                // USB first; else the pedal over Bluetooth
+  if (name) return [name, MODE_OPEN];
+  name = names.find(isPedalPort);
   if (!name) return [null, null];
   let link;
   try { link = await ports.open(name); } catch { return [null, null]; }   // still restarting: "not there yet"
@@ -208,6 +226,7 @@ async function waitFor(ports, modes, timeout) {
 async function toLoader(ports, say) {
   let [name, mode] = await find(ports);
   if (!name) throw new Problem("No GP-5 found on USB. Connect it and switch it on.");
+  if (isBluetooth(name)) throw new Problem("Updating firmware needs USB: connect the pedal with its USB cable (Bluetooth can't do it).");
   if (mode === MODE_LOADER) { say("The pedal is already in update mode."); return name; }
   say(`The pedal is running the ${mode}; asking it to restart into update mode.`);
   let ack = null;

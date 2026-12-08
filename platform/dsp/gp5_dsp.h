@@ -39,6 +39,12 @@
 #define GP5_SAMPLE_RATE 44100u
 #endif
 #define GP5_LARGE __attribute__((section(".large")))     /* put a big buffer in the 122 KB block */
+/* (1.1) Code and buffers off the hot path, placed after everything else, so adding them doesn't move the code and
+ * buffers that run every sample: the DSP runs from flash through a small cache, and where hot code sits matters
+ * (NAM Loader's model ran 17 % slower when an effect's code was placed ahead of it). GP5_COLD for functions,
+ * GP5_LARGE_LAST for GP5_LARGE buffers that should come after the platform's own. */
+#define GP5_COLD __attribute__((section(".cold"), noinline))
+#define GP5_LARGE_LAST __attribute__((section(".large_last")))
 /* Code that runs for every sample, in RAM: GP5_FAST static void my_filter(...). The DSP runs code straight from flash
  * otherwise, which is several times slower for loops bigger than its small fetch cache (Dreamcatcher's audio loop:
  * 110 % of a block from flash, 42 % from RAM). It takes room from the 19.5 KB of variables, so only the hot parts.
@@ -47,6 +53,14 @@
 #define GP5_FAST __attribute__((section(".data_fast"), noinline))
 #else
 #define GP5_FAST
+#endif
+/* (1.1) Code in the 122 KB block instead (0x10000000, the code-RAM the stock firmware ran its audio engine from):
+ * copied there at start-up, fetched on the core's own instruction bus, so it neither waits on the flash cache nor
+ * shares a bus with the variables. Takes room from GP5_LARGE. */
+#if defined(__arm__) && !defined(GP5_HOST)
+#define GP5_CODE_RAM __attribute__((section(".code_ram"), noinline))
+#else
+#define GP5_CODE_RAM
 #endif
 #define GP5_FULL_SCALE 2147483648.0f                     /* in[] / GP5_FULL_SCALE = -1.0 .. 1.0 */
 
@@ -99,5 +113,9 @@ static __attribute__((unused)) const int32_t *gp5_link_in(void) { return gp5_hos
 static __attribute__((unused)) int32_t *gp5_link_out(void) { return gp5_host_link[1]; }
 #undef GP5_LARGE
 #define GP5_LARGE
+#undef GP5_COLD
+#define GP5_COLD __attribute__((noinline))
+#undef GP5_LARGE_LAST
+#define GP5_LARGE_LAST
 #endif
 #endif

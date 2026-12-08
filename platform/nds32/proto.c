@@ -48,6 +48,13 @@
 #define BOOT_FLAGS 0x4000100C
 
 volatile uint32_t proto_frames, proto_bad;
+uint8_t proto_port;                              /* where the request being handled came from: 0 USB, 1 the second port */
+
+/* A second MIDI port (optional; Bluetooth): events in the USB-MIDI shape, 4 bytes each. Without one, nothing. */
+__attribute__((weak)) unsigned gp5_midi_port_read(uint8_t *ev, unsigned max) { (void)ev; (void)max; return 0; }
+__attribute__((weak)) int gp5_midi_port_write(const uint8_t *ev, unsigned n) { (void)ev; (void)n; return 0; }
+
+static int port_write(uint8_t *ev, unsigned n) { return proto_port ? gp5_midi_port_write(ev, n) : usb_midi_write(ev, n); }
 uint8_t proto_req[PROTO_REQ_MAX];
 unsigned proto_req_len;
 
@@ -66,14 +73,20 @@ static uint8_t crc8(uint8_t c, const uint8_t *d, unsigned n)
 }
 
 /* Send one framed message (payload up to PROTO_REPLY_MAX bytes) as USB-MIDI SysEx packets, 64 bytes
- * (16 events) per bulk write. */
-bool proto_reply(uint8_t cls, uint8_t index, const uint8_t *pl, unsigned len)
+ * (16 events) per bulk write, to the port the request came from (proto_port). */
+#if !BOARD_LOADER_VIA_RESET
+static bool reply_taken;                        /* the last reply reached the host: the loader jump waits for that */
+#define TAKEN(ok) (reply_taken = (ok))
+#else
+#define TAKEN(ok) (ok)
+#endif
+void proto_reply(uint8_t cls, uint8_t index, const uint8_t *pl, unsigned len)
 {
     static uint8_t body[4 + PROTO_REPLY_MAX], wire[2 + 2 * sizeof body];
     uint8_t pkt[64];
     unsigned i, n = 0, w = 0, left;
 
-    if (len > PROTO_REPLY_MAX) return false;
+    if (len > PROTO_REPLY_MAX) return;
     body[0] = 0; body[1] = cls; body[2] = index; body[3] = (uint8_t)len;
     for (i = 0; i < len; i++) body[4 + i] = pl[i];
     body[0] = crc8(0, body, 4 + len);            /* body[0] is 0 here, as the CRC's leading 00 */
@@ -89,15 +102,16 @@ bool proto_reply(uint8_t cls, uint8_t index, const uint8_t *pl, unsigned len)
         pkt[n + 2] = left > 1 ? wire[i + 1] : 0;
         pkt[n + 3] = left > 2 ? wire[i + 2] : 0;
         n += 4;
-        if (n == sizeof pkt) { if (!usb_midi_write(pkt, n)) return false; n = 0; }
+        if (n == sizeof pkt) { if (!TAKEN(port_write(pkt, n))) return; n = 0; }
     }
-    return !n || usb_midi_write(pkt, n);
+    if (n) TAKEN(port_write(pkt, n));
 }
 
 static int frame_done(void)
 {
     uint8_t body[4 + PROTO_REQ_MAX];
     unsigned i, n = nnib / 2, len;
+    static const uint8_t ack[3] = { 0x14, 0x08, 0x00 };
 
     if ((nnib & 1) || n < 4) { proto_bad++; return PROTO_NONE; }
     for (i = 0; i < n; i++) body[i] = (uint8_t)((nib[2 * i] << 4) | nib[2 * i + 1]);
@@ -111,12 +125,9 @@ static int frame_done(void)
     proto_frames++;
 
     if (body[1] == 0x01 && len == 2 && body[4] == 0x11 && body[5] == 0x6F) {
-        static const uint8_t ack[3] = { 0x14, 0x08, 0x00 };
-        bool sent = proto_reply(0x01, 0, ack, 3);
-#if BOARD_LOADER_VIA_RESET
-        (void)sent;
-#else
-        if (!sent) return PROTO_NONE;
+        proto_reply(0x01, 0, ack, 3);
+#if !BOARD_LOADER_VIA_RESET
+        if (!reply_taken) return PROTO_NONE;
 #endif
         return PROTO_TO_LOADER;
     }

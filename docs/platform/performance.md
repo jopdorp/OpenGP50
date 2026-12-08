@@ -57,7 +57,15 @@ Test with the settings that use the most time so the spare time covers changes i
   ```
 
   This code shares the 19,712-byte variable area. Use it for loops that run often and cost the most time.
+  Measured 2026-11-25 (cycles per float multiply-add): a small loop takes 13 from flash and 24 with `GP5_FAST`; 5 KB
+  of straight-line code takes 10 from flash and 12 with `GP5_FAST`. So keep small loops in flash, and use
+  `GP5_FAST` for large loops with branches, which miss the flash cache.
   The build may then warn about a "LOAD segment with RWX permissions" because the section holds code in writable RAM.
+- **(1.1) `GP5_CODE_RAM` is often fastest.** It copies a function to the 122 KB block at 0x10000000 at start-up,
+  where the core fetches code on its own bus: no flash cache to miss, and no sharing a bus with the variables.
+  Measured 2026-12-02 on NAM Loader with a test reverb, cycles per block (usual / worst): 7,080 / 8,430 there, 12,850 /
+  12,850 with `GP5_FAST`, 13,900 / 54,500 from flash. It takes room from `GP5_LARGE`. Where code sits in flash
+  also matters: mark code that doesn't run every sample `GP5_COLD`, so adding it doesn't move the hot code.
 - **`float`, never `double`.** The float unit is single precision; `double` runs in software and is many times
   slower. Write `0.5f`, not `0.5` (the build warns about doubles).
 - **Maths functions cost tens of cycles** (`sinf` about 40; `powf`, `expf` and `tanhf` more). Work out what you can

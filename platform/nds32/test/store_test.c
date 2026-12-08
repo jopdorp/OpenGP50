@@ -15,7 +15,31 @@ static int erases, programs;
 
 int gp5_flash_erase(uint32_t addr);
 int gp5_flash_program(uint32_t addr, const uint32_t *src, unsigned len);
+/* The background erase (1.1): begin leaves the sector "suspended", reading as garbage, until service finishes it in
+ * steps; the store must finish it before it reads anything. */
+static uint32_t bg_pending, bg_steps; static int bg_begins;
+int gp5_flash_erase_begin(uint32_t addr, uint32_t budget_us);
+int gp5_flash_service(uint32_t budget_us);
+uint32_t gp5_flash_pending(void) { return bg_pending; }
 #include "../gp5_store.c"
+
+int gp5_flash_erase_begin(uint32_t addr, uint32_t budget_us)
+{
+    unsigned off = addr - GP5_FLASH_STORE, i;
+    (void)budget_us;
+    assert(!bg_pending && off % GP5_FLASH_SECTOR == 0 && off < sizeof flash);
+    for (i = 0; i < GP5_FLASH_SECTOR; i++) flash[off + i] = (uint8_t)(i * 151u + 77u);   /* undefined while suspended */
+    bg_pending = addr; bg_steps = 5; bg_begins++;
+    return 1;
+}
+int gp5_flash_service(uint32_t budget_us)
+{
+    (void)budget_us;
+    if (!bg_pending) return 0;
+    if (--bg_steps) return 1;
+    memset(flash + (bg_pending - GP5_FLASH_STORE), 0xFF, GP5_FLASH_SECTOR); bg_pending = 0; erases++;
+    return 0;
+}
 
 int gp5_flash_erase(uint32_t addr)
 {
@@ -109,6 +133,45 @@ int main(void)
         fill(in, n, 6000 + k); assert(gp5_store_save(ID_A, in, n) == 0);
         assert(gp5_store_load(ID_A, out, sizeof out) == n && memcmp(out, in, n) == 0);
     }
-    puts("ALL OK: round trips, ids, size limits, power cuts during program and erase");
+    /* the background erase (1.1): with the main loop's tidy + service between saves, a sector switch finds the other
+     * sector already blank (no erase inside a save), nothing is lost, and a save or load in the middle of a background
+     * erase finishes it first */
+    {
+        int sync_before, sync_in_saves = 0, pass;
+        memset(flash, 0xFF, sizeof flash); bg_begins = 0;
+        fill(in, 30, 1); assert(gp5_store_save(ID_B, in, 30) == 0);          /* another firmware's record */
+        for (k = 0; k < 200; k++) {
+            unsigned n = 300;
+            fill(in, n, 7000 + k);
+            sync_before = erases - bg_begins;
+            assert(gp5_store_save(ID_A, in, n) == 0);
+            if (erases - bg_begins != sync_before && bg_begins) sync_in_saves++;
+            for (pass = 0; pass < (int)(k % 7); pass++) { gp5_store_tidy(); gp5_flash_service(1000); }   /* a few passes */
+            assert(gp5_store_load(ID_A, out, sizeof out) == n && memcmp(out, in, n) == 0);
+            fill(in, 30, 1); assert(gp5_store_load(ID_B, out, sizeof out) == 30 && memcmp(out, in, 30) == 0);
+        }
+        printf("background erase: %d started, erases inside a save after the first: %d\n", bg_begins, sync_in_saves);
+        assert(bg_begins > 10 && sync_in_saves <= 2);
+    }
+    /* a record only in the old sector keeps that sector from being erased: 17 other ids, one more than a switch keeps
+     * (KEEP_IDS), so the last one found (the 17th) is left behind in the old sector; the tidy must leave that sector alone */
+    {
+        uint32_t id; int pass, begins;
+        memset(flash, 0xFF, sizeof flash);
+        for (id = 0; id < 17; id++) { fill(in, 8, 100 + id); assert(gp5_store_save(0x50000000u + id, in, 8) == 0); }
+        for (k = 0; k < 100; k++) {                                     /* fill sector 0 until the switch */
+            uint8_t before = flash[GP5_FLASH_SECTOR];
+            fill(in, 200, 8000 + k); assert(gp5_store_save(ID_A, in, 200) == 0);
+            if (before == 0xFF && flash[GP5_FLASH_SECTOR] != 0xFF) break;  /* the first record in sector 1: switched */
+        }
+        assert(k < 100);
+        { rec_t r = { 0, 0, 0, 0 }; uint32_t top = 0xFFFFFFFFu; unsigned e; scan(1, 0x50000010u, 0, &r, &top, &e); assert(!r.found); }
+        begins = bg_begins;
+        for (pass = 0; pass < 20; pass++) { gp5_store_tidy(); gp5_flash_service(1000); }
+        assert(bg_begins == begins);                                    /* not erased */
+        fill(in, 8, 116); assert(gp5_store_load(0x50000010u, out, sizeof out) == 8 && memcmp(out, in, 8) == 0);
+        puts("a record only in the old sector: that sector kept");
+    }
+    puts("ALL OK: round trips, ids, size limits, power cuts during program and erase, background erase");
     return 0;
 }

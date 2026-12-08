@@ -138,7 +138,7 @@ def build(fw, m, d, check=False, gp50=False, live=False):
     math_inline = any('#include "gp5_math.c"' in c.read_text(errors="replace") for c in ctl)
     subprocess.run([*cc, "-O1", "-DGP5_HOST", "-DUI_PANEL", "-DGP5_CTL_SIDE", f"-I{plat / 'nds32'}", f"-I{plat / 'host/include'}",
                     f"-I{plat / 'dsp'}", f"-I{fw}", f"-I{fw / 'nds32'}", str(plat / "host/sim.c"), str(plat / "nds32/gp5_params.c"),
-                    str(plat / "nds32/gp5_ui.c"), str(plat / "nds32/text.c"), *map(str, ctl), *sources,
+                    str(plat / "nds32/gp5_ui.c"), str(plat / "nds32/text.c"), str(plat / "nds32/gp5_tuner.c"), *map(str, ctl), *sources,
                     *([] if math_inline else [str(plat / "dsp/gp5_math.c")]), "-lm", *(["-ldl"] if sys.platform.startswith("linux") else []),
                     *libraries, "-o", str(exe)], check=True)
     return lib, exe
@@ -191,7 +191,7 @@ def main():
     names, choices, shown = param_names(fw)
     script = pathlib.Path(a.script).read_text() if a.script else ""
     ev = [(0, f"knob {max(0, min(255, a.knob))}")] + events(script, names, choices, shown, a.gp50)
-    samples = read_wav(a.inp) if a.inp else tone()
+    samples = read_wav(a.inp) if a.inp else tone(rate)
     seconds = a.seconds or (len(samples) / rate)
     out = pathlib.Path(a.out or ROOT / "build/sim" / f"{m['id']}.wav")
     shots = pathlib.Path(a.shots or ROOT / "build/sim" / m["id"])

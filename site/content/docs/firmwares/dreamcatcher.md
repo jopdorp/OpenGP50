@@ -62,6 +62,7 @@ Tempo sync needs **Dreamcatcher 1.4 or later**. Other tables describe the contro
 | SYNC | Choose FREE timing or SYNC to the BPM tempo |
 | BPM | Set tempo from 40 to 240 beats per minute |
 | VOLUME | Set output level |
+| TUNER | Press PARA to open the tuner (Dreamcatcher 1.6 or later); press the foot switch or PARA to close it. A caught loop stays caught |
 
 On PRESET, pressing PARA loads a highlighted saved slot or saves into an empty one.
 With the active slot highlighted, it saves the current sound. Away from PRESET, pressing PARA also saves to the active slot.

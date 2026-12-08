@@ -4,7 +4,9 @@
 #ifndef GP5_BOARD_GP5_H
 #define GP5_BOARD_GP5_H
 
-#define BOARD_NAME "GP-5"
+#define BOARD_USB_MAKER "OpenGP5"         /* USB strings ("GP-5 Open FW" before 1.0) */
+#define BOARD_USB_PRODUCT "OpenGP5"
+#define BOARD_USB_MIDI "OpenGP5 MIDI"
 #define BOARD_CTL_IMPL "board_gp5.h"
 
 /* ST7735S-type panel on SPI master port 0 (A5 clock, A6 data) */

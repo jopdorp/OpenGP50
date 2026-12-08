@@ -50,8 +50,13 @@ fi
 GEN=$CTL_OUT/gen; mkdir -p "$GEN"; rm -f "$GEN"/*  # firmware.json (1.0): checked, flags + metadata block
 [ -f "$FWDIR/firmware.json" ] || { echo "no $FWDIR/firmware.json: OpenGP5 1.0 firmwares describe themselves there (docs/platform/api.md)"; exit 1; }
 python3 platform/manifest.py "$FWDIR" --check
-python3 platform/manifest.py "$FWDIR" --flags > "$GEN/manifest.flags"
-python3 platform/manifest.py "$FWDIR" --meta "$GEN/gp5_meta.c"
+BOARD_ARG=$([ "$GP50" = 1 ] && echo --gp50 || true)
+python3 platform/manifest.py "$FWDIR" --flags $BOARD_ARG > "$GEN/manifest.flags"
+python3 platform/manifest.py "$FWDIR" --meta "$GEN/gp5_meta.c" $BOARD_ARG
+# The stack check's per-function limit stops the build for firmwares written for 1.1 or later; for older ones it only
+# warns (1.x builds every 1.0 firmware unchanged). A worst case that doesn't fit the stack stops every build.
+GP5_STACK_STRICT=$(python3 -c 'import json,sys; v=str(json.load(open(sys.argv[1])).get("platform","0")).split(".")+["0"]; print(1 if [int(v[0]),int(v[1])]>=[1,1] else 0)' "$FWDIR/firmware.json")
+export GP5_STACK_STRICT
 mkdir -p "$(dirname "$OUT")"
 
 echo "== DSP firmware"
@@ -72,7 +77,7 @@ elif command -v docker >/dev/null 2>&1; then
   if [[ "$FWDIR" == "$PWD"/* ]]; then MNT=(); CFW=/work/${FWDIR#"$PWD"/}       # inside this tree
   else MNT=(-v "$FWDIR":/fw); CFW=/fw; fi                                      # elsewhere: mount it too
   docker run --rm --platform linux/386 -e GP50_BOARD="$GP50" -e GP5_NDS32_OUT="$CTL_TMP" \
-    -e GP5_FIRMWARE_DIR="$CFW" -e GP5_DEBUG_PEEK="${GP5_DEBUG_PEEK:-}" -v "$PWD":/work ${MNT[@]+"${MNT[@]}"} debian:bookworm-slim \
+    -e GP5_FIRMWARE_DIR="$CFW" -e GP5_DEBUG_PEEK="${GP5_DEBUG_PEEK:-}" -e GP5_BT_TRACE="${GP5_BT_TRACE:-}" -e GP5_USB_REC_RAMP="${GP5_USB_REC_RAMP:-}" -e GP5_USB_TRACE="${GP5_USB_TRACE:-}" -e GP5_USB_DIAG="${GP5_USB_DIAG:-}" -v "$PWD":/work ${MNT[@]+"${MNT[@]}"} debian:bookworm-slim \
       bash /work/platform/nds32/build.sh
 else
   echo "The control-processor compiler is a 32-bit Linux program and cannot run here."
@@ -81,6 +86,7 @@ else
   echo "  macOS:       install Docker Desktop"
   exit 1
 fi
+python3 platform/nds32/stack_check.py "$CTL_OUT"     # 1.1: the 4 KB stack must hold the worst case
 if [ "$PACKAGE" = 1 ]; then
   python3 platform/nds32/pack.py --gp50 "$CTL_OUT/app.bin" "$TMP/dsp.bin" "$OUT"
   exit 0

@@ -24,6 +24,8 @@
 #include "hal/backlight.h"
 #include "hal/clock.h"
 #include "hal/flash.h"
+#define FLASH_SLICE_US 500u                          /* a background erase: at most this much of each main-loop pass */
+void gp5_store_tidy(void);
 #include "start/irq.h"
 #include "usb_midi.h"
 #include "proto.h"
@@ -34,8 +36,10 @@ int gp5_link_running(void);
 #define HANDOVER_MAGIC 0x4C445231u                   /* "LDR1" */
 #include "dsp_link.h"
 #include "dsp_ctl.h"
+#include "usb_audio.h"
 #include "gp5_firmware.h"
 #include "gp5_params.h"
+#include "gp5_tuner.h"
 #ifdef GP5_HAS_PARAMS                                         /* gp5_params.c: the firmware's parameters (1.0) */
 void gp5_params_init(void); void gp5_params_poll(void); int gp5_params_take(uint32_t *id, uint32_t *value);
 void gp5_params_dsp_restart(void); uint32_t gp5_params_dsp_mask(void); int gp5_params_set_outside(unsigned id, int32_t value);
@@ -423,12 +427,13 @@ static void host_dsp_cmd(void)
         uint32_t v[15], k;
         static const uint8_t reset_dsp[6] = { 8, 0, 1, 0, 0, 0 };   /* [len u16][1]: the payload's own length first */
         int reset = proto_req_len == 3 && proto_req[2] == 1;
-        const uint8_t *request = reset ? reset_dsp : 0;
 #if BOARD_CODEC_I2C                              /* [2]: the DSP logs its codec status (gp50_audio.h) */
         static const uint8_t audio_dsp[6] = { 8, 0, 2, 0, 0, 0 };
-        if (proto_req_len == 3 && proto_req[2] == 2) request = audio_dsp;
-#endif
+        const uint8_t *request = reset ? reset_dsp : proto_req_len == 3 && proto_req[2] == 2 ? audio_dsp : 0;
         unsigned got = dsp_link_query(0x7F04, request, request ? 6u : 0u, rep, sizeof rep, 30);
+#else
+        unsigned got = dsp_link_query(0x7F04, reset ? reset_dsp : 0, reset ? 6u : 0u, rep, sizeof rep, 30);
+#endif
         loop_skip = 1;
         v[0] = GP5_CTL_MHZ * 1000000u / GP5_SAMPLE_RATE * 64u; v[1] = gp5_link_cycles; v[2] = gp5_link_worst; v[3] = loop_worst;
         v[4] = (uint32_t)((uintptr_t)_end - 0x20004000u); v[5] = 0x44000u - 0x20u;
@@ -439,6 +444,22 @@ static void host_dsp_cmd(void)
         pl[2] = 1; n = 3;
         for (k = 0; k < 15; k++) for (i = 0; i < 4; i++) pl[n++] = (uint8_t)(v[k] >> (8 * i));
         if (reset) { gp5_link_worst = 0; loop_worst = 0; }
+    } else if (proto_req[1] == 0x19 && (proto_req_len == 2 || proto_req_len == 3)) {
+        /* USB audio (1.0): 7E 19 [0 = the pedal's own sound off while the computer plays, 1 = on] -> 7E 19 1 <direct
+         * 0/1> <computer playing 0/1> <playback: ran dry u32> <overflowed u32> <clock correction, ppm i32>
+         * <frames waiting u16> <recording: overflowed u32> <recording on 0/1>; 7E 19 0 without USB audio */
+#ifdef GP5_USB_AUDIO
+        if (proto_req_len == 3) gp5_usb_audio_set_direct(proto_req[2] != 0);
+        pl[2] = 1; pl[3] = (uint8_t)gp5_usb_audio_direct(); pl[4] = (uint8_t)usb_audio_get_interface(USB_AUDIO_IF_PLAY); n = 5;
+        {   uint32_t w[3] = { usb_audio_p_under, usb_audio_p_over, (uint32_t)usb_audio_ppm }, k;
+            for (k = 0; k < 3; k++) for (i = 0; i < 4; i++) pl[n++] = (uint8_t)(w[k] >> (8 * i));
+            pl[n++] = (uint8_t)usb_audio_p_fill; pl[n++] = (uint8_t)(usb_audio_p_fill >> 8);
+            for (i = 0; i < 4; i++) pl[n++] = (uint8_t)(usb_audio_r_over >> (8 * i));
+            pl[n++] = (uint8_t)usb_audio_get_interface(USB_AUDIO_IF_REC);
+        }
+#else
+        pl[2] = 0; n = 3;
+#endif
     } else if (proto_req[1] == 0x18 && proto_req_len == 6) {
         /* the log (1.0, gp5_log.c): 7E 18 <from u32> -> 7E 18 1 <at u32> <end u32> <n> <n bytes from `at`>; `at` is
          * `from`, or the oldest byte still kept if `from` was overwritten; `end` = bytes written since start */
@@ -508,22 +529,27 @@ __attribute__((weak)) void fw_para_hold(void) {}
 __attribute__((weak)) void fw_para_turn(int detents) { (void)detents; }
 __attribute__((weak)) void fw_storage_changed(void) {}
 __attribute__((weak)) void fw_dsp_ready(void) {}
+__attribute__((weak)) void fw_midi(const uint8_t *msg, unsigned n) { (void)msg; (void)n; }
+#ifdef GP5_BLUETOOTH
+void gp5_bt_start(void);                         /* bt/gp5_bt.c */
+#endif
 __attribute__((weak)) int fw_take(uint32_t *id, uint32_t *value) { (void)id; (void)value; return 0; }
 __attribute__((weak)) unsigned fw_setting_count(void) { return 0; }
 #define PARA_HOLD_MS 600u
 static uint32_t para_t0; static int para_held;
 static void api_tick(unsigned knob) { api_knob = knob; fw_tick(); }
 static unsigned api_level_now(void) { return api_level_owned ? api_level : api_knob; }
-static void api_foot(int down) { if (down) fw_foot_down(); else fw_foot_up(); }
+static void api_foot(int down) { if (gp5_tuner_input(0, down)) return; if (down) fw_foot_down(); else fw_foot_up(); }
 static void api_para(int down)
 {
+    if (gp5_tuner_input(1, down)) { para_held = 1; return; }   /* the tuner's press (1.1): no hold, no click */
     if (down) { para_t0 = gp5_ms(); para_held = 0; fw_para_down(); return; }
     if (!para_held) fw_para_click();
     para_held = 1;                                  /* (no hold after the release) */
     fw_para_up();
 }
 static void api_para_poll(int down) { if (down && !para_held && gp5_ms() - para_t0 >= PARA_HOLD_MS) { para_held = 1; fw_para_hold(); } }
-static uint32_t api_led_now(void) { return api_led; }
+static uint32_t api_led_now(void) { return gp5_tuner_shown() ? gp5_tuner_led() : api_led; }
 static int api_draw(unsigned knob, int force) { (void)knob; return fw_draw(force); }
 static int api_store_changed(uint32_t id) { (void)id; fw_storage_changed(); return 1; }
 
@@ -594,6 +620,8 @@ static void monitor(void)
     uint32_t foot_quiet = 0, para_quiet = 0;
     unsigned ab, n, i;
     static uint8_t mbuf[64];
+    unsigned port;
+    uint8_t asked_port = 0;
     char s[COLS + 1];
     char *p;
 
@@ -609,6 +637,13 @@ static void monitor(void)
 #endif
     if (!BOARD_VOLUME_KNOB) api_knob = knob_value();
     gp5_log("OpenGP5 %s, firmware %s, control processor %u MHz, %u Hz", GP5_VERSION_TEXT, fw_name(), (unsigned)GP5_CTL_MHZ, (unsigned)GP5_SAMPLE_RATE);
+#if defined(GP5_USB_AUDIO) && defined(GP5_DEBUG_PEEK)
+    {   /* debug USB-audio builds: the crash record (noise after a power cut; a crash restarts, start/vectors.S) */
+        extern volatile uint32_t gp5_crash[4];
+        gp5_log("crash record %08X %08X %08X %08X", (unsigned)gp5_crash[0], (unsigned)gp5_crash[1], (unsigned)gp5_crash[2], (unsigned)gp5_crash[3]);
+        gp5_crash[0] = 0xC1EA0000u;
+    }
+#endif
 #ifdef GP5_HAS_PARAMS
     gp5_params_init();                               /* defaults, then what was saved */
 #endif
@@ -620,6 +655,9 @@ static void monitor(void)
     n = fw_setting_count();
     fx_all = n >= 32 ? 0xFFFFFFFFu : (1u << n) - 1u;
 #endif
+#endif
+#ifdef GP5_USB_AUDIO
+    if (!gp5_link_running()) gp5_link_start(0);       /* USB audio travels in the link: a firmware without one gets it */
 #endif
 
     for (;;) {
@@ -635,11 +673,19 @@ static void monitor(void)
         ab = enc_lab;
 
         usb_midi_poll();
-        n = usb_midi_read(mbuf);
         host_asked = 0;
+        for (port = 0; port < 2u; port++) {          /* USB, then the second MIDI port (Bluetooth), if a firmware has one */
+        n = port ? gp5_midi_port_read(mbuf, sizeof mbuf) : usb_midi_read(mbuf);
+        proto_port = (uint8_t)port;
         for (i = 0; i + 4 <= n; i += 4) {
             int r;
             if (mbuf[i] & 0x0F) rx = ((uint32_t)mbuf[i + 1] << 16) | ((uint32_t)mbuf[i + 2] << 8) | mbuf[i + 3];
+            {   /* notes, controllers, program changes (USB-MIDI code index 8..E), and real-time bytes (clock, start,
+                 * continue, stop: code index F, one byte from 0xF8): to the firmware (1.0) */
+                unsigned cin = mbuf[i] & 0x0Fu;
+                if (cin >= 0x8u && cin <= 0xEu) fw_midi(mbuf + i + 1, cin == 0xCu || cin == 0xDu ? 2u : 3u);
+                else if (cin == 0xFu && mbuf[i + 1] >= 0xF8u) fw_midi(mbuf + i + 1, 1u);
+            }
             r = proto_feed(mbuf + i);
 #if BOARD_LOADER_VIA_RESET
             if (r == PROTO_TO_LOADER) {
@@ -669,13 +715,16 @@ static void monitor(void)
             }
 #endif
             if (r == PROTO_DSP) {
-                if (proto_req[1] == 0x00) host_asked = 1;
+                if (proto_req[1] == 0x00) { host_asked = 1; asked_port = (uint8_t)port; }
                 else host_dsp_cmd();
             }
         }
+        }
+        proto_port = 0;
 
         dsp_link_poll();
-        gp5_link_check();                            /* the audio link restarts itself if it stalls */
+        gp5_link_check();
+        gp5_tuner_poll();                            /* the audio link restarts itself if it stalls */
 
         /* DSP link: ask for the DSP's version once a second until it answers, and whenever the host asks.
          * Each query holds the loop for at most 30 ms. */
@@ -689,7 +738,9 @@ static void monitor(void)
                 uint8_t pl[7];
                 pl[0] = 0x7E; pl[1] = 0x00; pl[2] = v ? 1 : 0;
                 pl[3] = (uint8_t)v; pl[4] = (uint8_t)(v >> 8); pl[5] = (uint8_t)(v >> 16); pl[6] = (uint8_t)(v >> 24);
+                proto_port = asked_port;
                 proto_reply(0x01, 0, pl, 7);
+                proto_port = 0;
             }
         }
         /* volume knob (GP-50: battery and EXP) every 10 ms; start-up sync, then knob changes, to the DSP */
@@ -700,6 +751,9 @@ static void monitor(void)
             /* the first readings ramp up from 0 (filter start): not a turn of the knob */
             if (BOARD_VOLUME_KNOB && knob_reads < 60) knob_reads++; else api_tick(knob);
         }
+#ifdef GP5_USB_AUDIO
+        usb_audio_poll();
+#endif
         dsp_ctl_poll(dsp_ver != 0, audio_on ? api_level_now() : 0u);
         if (dsp_ctl_step != lstep) {
             lstep = dsp_ctl_step; dsp_show = 1;
@@ -744,6 +798,12 @@ static void monitor(void)
 #ifdef GP5_HAS_PARAMS
         gp5_params_poll();                               /* saves the sound 2 s after the last change */
 #endif
+        gp5_store_tidy();                                /* 1.1: the store's spare sector erased ahead of time, */
+        gp5_flash_service(FLASH_SLICE_US);               /* in the background: a slice a pass */
+        {   static uint32_t wait_logged;                 /* the longest an interrupt waited for the flash: logged when it grows */
+            uint32_t w = gp5_flash_wait_worst / GP5_CTL_MHZ;
+            if (w > wait_logged + 20u) { wait_logged = w; gp5_log("flash: an interrupt waited at most %u us (%u windows)", (unsigned)w, (unsigned)gp5_flash_windows); }
+        }
         if (!gfx && !status && (int32_t)(gp5_ms() - t_start) >= STATUS_AFTER_MS) {
             clear_screen();
             put_line(0, "OPENGP5 " GP5_VERSION_TEXT, yellow, black);
@@ -783,7 +843,7 @@ static void monitor(void)
         det = enc >> BOARD_PARA_DETENT_SHIFT;
         if ((ab == 3 || ab == 0) && det != ldet) {
             midi_send(0xB0, 16, (uint8_t)(det & 0x7F));
-            fw_para_turn(det - ldet);
+            if (!gp5_tuner_shown()) fw_para_turn(det - ldet);
             ldet = det;
         }
 
@@ -793,10 +853,14 @@ static void monitor(void)
          * and for good if the sync fails, the text lines above and the USB line below stay. */
         if (!gfx && dsp_ctl_step == DSP_CTL_DONE) { gfx = 1; gforce = 1; clear_screen(); }
         if (gfx) {
+            static uint8_t tuner_was;                    /* the tuner (1.1) has the screen while it is shown */
+            uint8_t t = (uint8_t)gp5_tuner_shown();
+            if (t != tuner_was) { tuner_was = t; gforce = 1; }
+            if (t) gp5_tuner_draw(gforce);
 #if BOARD_PWM_LEDS
-            if (!api_draw(knob, gforce) && (fx_startup_acked & fx_all) == fx_all) led_start();
+            else if (!api_draw(knob, gforce) && (fx_startup_acked & fx_all) == fx_all) led_start();
 #else
-            api_draw(knob, gforce);
+            else api_draw(knob, gforce);
 #endif
             gforce = 0;
         } else if (status) {
@@ -851,12 +915,25 @@ int main(void)
     }
     gp5_stage = 7;
 
+#ifndef GP5_BLUETOOTH
     delay_ms(900);                               /* 1.5 s in all, as before */
+#endif
 
     __nds32__mtsr(0, NDS32_SR_INT_MASK2);        /* nothing enabled but what we enable below, whatever the loader left */
     gp5_tick_setup();                            /* timer 1, 1 ms (hal/tick.c) */
     GIE_ENABLE();
     NVIC_EnableIRQ(0);                           /* the timer-1 interrupt line */
+#ifdef GP5_BLUETOOTH
+    /* Bluetooth's start-up (system registers, the radio's calibration: ~1.1 s) while the logo shows, before the DSP
+     * link and the audio link exist. Started after 'sound on' (as until 2026-11-23) it sometimes stopped the audio
+     * link for good: its writes to the 0x400300xx system registers while an SPI-slave/DMA exchange ran (16c, 16d:
+     * the link stopped right then, its restart couldn't bring it back; other starts were fine). */
+    {
+        uint32_t t = gp5_ms();
+        gp5_bt_start();
+        while (gp5_ms() - t < 900u) { }          /* the logo's 1.5 s in all, as without Bluetooth */
+    }
+#endif
     gp5_stage = 8;
     usb_midi_init();                             /* attaches to the host (D+ pull-up) */
     dsp_link_init();

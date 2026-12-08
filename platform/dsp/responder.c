@@ -71,14 +71,17 @@ void *memmove(void *d, const void *s, unsigned int n) {
 void default_handler(void) __attribute__((noreturn));
 
 /* Start-up: stack, floating-point unit on (full access for both privilege levels), then the C variables:
- * .data copied from flash, .bss and the GP5_LARGE buffers zeroed (link.ld). */
+ * .data copied from flash, .bss and the GP5_LARGE buffers zeroed, GP5_CODE_RAM code copied from flash (link.ld). */
 extern uint32_t __data_start[], __data_end[], __data_load[], __bss_start[], __bss_end[], __large_start[], __large_end[];
+extern uint32_t __code_ram_start[], __code_ram_end[], __code_ram_load[];
 static void __attribute__((noreturn, used)) c_start(void) {
     uint32_t *d = __data_start;
     const uint32_t *s = __data_load;
     while (d < __data_end) *d++ = *s++;
     for (d = __bss_start; d < __bss_end; ) *d++ = 0;
     for (d = __large_start; d < __large_end; ) *d++ = 0;
+    for (d = __code_ram_start, s = __code_ram_load; d < __code_ram_end; ) *d++ = *s++;
+    __asm volatile("dsb\n" "isb\n" ::: "memory");
     resp_main();
 }
 
@@ -254,8 +257,20 @@ static void handle(const uint8_t *p, uint32_t n) {
     (void)arg;
 #endif
     switch (cmd) {
+#if defined(GP5_USB_AUDIO) && defined(AUDIO_SPI1) && defined(GP5_FIRMWARE) && defined(AUDIO_LEVEL)
+    case 0x7F06:                      /* USB audio (1.0): [cmd][12][1 = the pedal's own sound off at the outputs] */
+        if (n >= 8) usb_direct_off = get32(p + 4) != 0;
+        send_ack();
+        return;
+#endif
 #ifdef GP5_FIRMWARE
 #ifdef AUDIO_PASSTHROUGH
+#ifdef TUNER_ON
+    case 0x7F07:                      /* the tuner (1.1): [cmd][12][0 off, 1 tuning, 2 tuning with the dry guitar] */
+        if (n >= 8) { uint32_t v = get32(p + 4); tuner_want = v != 0; if (v) tuner_dry = v == 2; }
+        send_ack();
+        return;
+#endif
     case 0x7F05:                      /* the control processor is about to hand over to its loader: go quiet */
         dsp_quiet = 1;
 #ifdef AUDIO_SPI1
@@ -263,6 +278,19 @@ static void handle(const uint8_t *p, uint32_t n) {
 #endif
         send_ack();
         break;
+#endif
+#ifdef AUDIO_SPI1
+    case 0x7F0E: {                    /* the audio link, for a look (gp5_link.py raw 0e7f0000): [cmd][68] blocks,
+                                         exchanges started, busy skips, no sync, lag, SPI-1 +0..+0x10, DMA0 +0, +4, +0x20,
+                                         +0x100, +0x104, +0x114, +0x120, +0x124 */
+        uint8_t r[4 + 64] = { 0x0E, 0x7F, 68, 0 };
+        uint32_t v[16] = { ST[13], ST[21], ST[22], ST[23], link_lag, REG(SPI1), REG(SPI1 + 4), REG(SPI1 + 8), REG(SPI1 + 0x10),
+                           REG(DMA0), REG(DMA0 + 4), REG(DMA0 + 0x20), REG(DMA0 + 0x100), REG(DMA0 + 0x104), REG(DMA0 + 0x114),
+                           REG(DMA0 + 0x120) };
+        for (uint32_t i = 0; i < 64; i++) r[4 + i] = (uint8_t)(v[i / 4] >> (8 * (i % 4)));
+        send_frame(r, sizeof r);
+        break;
+    }
 #endif
     case 0x7F04: {                    /* DSP load: [cmd][28][cycles last block][worst since boot][late blocks]
                                          [variables in use, bytes][GP5_LARGE in use, bytes] (1.0: the last two) */

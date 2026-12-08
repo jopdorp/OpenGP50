@@ -11,10 +11,10 @@
 #define GP5_FIRMWARE_H
 #include <stdint.h>
 
-#define GP5_VERSION_MAJOR 0           /* the platform's version (shown at start-up, told to the computer by 7E 0D) */
-#define GP5_VERSION_MINOR 8
+#define GP5_VERSION_MAJOR 1           /* the platform's version (shown at start-up, told to the computer by 7E 0D) */
+#define GP5_VERSION_MINOR 1
 #define GP5_VERSION_PATCH 0
-#define GP5_VERSION_TEXT "0.8.0"
+#define GP5_VERSION_TEXT "1.1.0"
 
 /* Something the platform will retire (in a later major version only): using it warns when you build, with what to use
  * instead. 1.x keeps it working; a deprecation warns for at least one whole minor release before 2.0 removes it. */
@@ -32,6 +32,11 @@ int fw_draw(int force);                   /* draw (part of) the screen; return n
 void fw_tick(void);                       /* every 10 ms: the clock for timing things (gp5_ms(), gp5_knob()) */
 void fw_foot_down(void);                  /* the foot switch pressed / let go (debounced by the platform, 30 ms) */
 void fw_foot_up(void);
+/* MIDI from the computer (USB) or over Bluetooth (firmware.json "bluetooth": true), 1.0: one message at a time, its
+ * status byte first, from the main loop. A note, controller, program change, pressure or pitch bend (n = 2 or 3), or a
+ * real-time byte (n = 1): clock 0xF8 (24 a beat), start 0xFA, continue 0xFB, stop 0xFC, active sensing 0xFE, reset
+ * 0xFF. Optional. SysEx is the platform's (its command protocol). */
+void fw_midi(const uint8_t *msg, unsigned n);
 void fw_para_down(void);                  /* the PARA knob pushed / let go */
 void fw_para_up(void);
 void fw_para_click(void);                 /* ... a push let go before 0.6 s (called just before fw_para_up) */
@@ -146,4 +151,33 @@ int gp5_store_save(uint32_t id, const void *src, unsigned len);    /* 0 = saved 
 #define GP5_BLOCK 64u                     /* samples in one audio block (as on the DSP) */
 void gp5_link_start(void (*on_block)(const int32_t *in, int32_t *out));
 extern volatile uint32_t gp5_link_blocks;
+/* USB audio (OpenGP5 1.0): the pedal is a 2-in / 2-out USB audio device unless firmware.json says "usb_audio": false.
+ * The computer's playback is mixed into the outputs on the DSP; it records the firmware's finished output. With
+ * "usb_audio": {"record_from": "control"} (a firmware that finishes its sound here) the firmware hands that output over
+ * from its on_block(), once a block: 64 samples each side, full scale +-2^31 (a block it doesn't hand over is
+ * recorded as silence). The platform's 64 link words follow the
+ * firmware's own (GP5_LINK_WORDS): a firmware has at most 200 words in a direction it shares with USB audio. */
+#ifdef GP5_USB_RECORD_CONTROL
+void gp5_usb_audio_record(const int32_t *left, const int32_t *right);
+#endif
+/* The tuner (OpenGP5 1.1): the platform's own, for every firmware to open from a control of its choosing (a foot switch
+ * hold, a menu item, a MIDI message...). While it is shown the sound is muted (or the dry guitar: gp5_tuner_sound), the screen and the LEDs are the tuner's
+ * (fw_draw is not called) and so are the controls: a press of the foot switch or PARA closes it (the firmware isn't told
+ * of that press; the release of the press that opened it still comes). Then the firmware's screen is drawn afresh
+ * (fw_draw(1)) and its sound fades back in. fw_tick, fw_midi and the audio link's timing go on; the firmware's
+ * on_block() and the DSP's fw_process() pause. Needs the audio link's 32 words or more, which every firmware with USB
+ * audio (the default) has: gp5_tuner_show() returns 0 without them. */
+int gp5_tuner_show(void);                 /* 1 = shown */
+void gp5_tuner_hide(void);
+int gp5_tuner_shown(void);
+/* What is heard while the tuner is shown: 0 nothing (the default), 1 the guitar, dry, as in a bypass (1.1). It may change
+ * while the tuner is shown; the sound crossfades between the firmware's and the dry guitar. */
+void gp5_tuner_sound(int dry);
+#ifdef GP5_USB_AUDIO
+/* The pedal's own sound at its outputs while the computer plays into the pedal: on (1, the default) or off (0), so a DAW
+ * that monitors the pedal isn't heard twice. Recording is unchanged; with nothing playing, the pedal is always heard.
+ * The computer sets it too (7E 19); it isn't kept over a restart unless the firmware stores it. */
+void gp5_usb_audio_set_direct(int on);
+int gp5_usb_audio_direct(void);
+#endif
 #endif

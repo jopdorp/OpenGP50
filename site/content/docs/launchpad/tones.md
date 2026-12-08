@@ -8,7 +8,8 @@ Use Tones with [NAM Loader](../../firmwares/nam-loader/). Version 1.3 or later h
 **12 cab IRs**. A capture models an amp or pedal's sound. A cabinet impulse response (cab IR) adds a speaker
 cabinet's sound. Each capture can use any stored IR, or none.
 
-The left column lists files on the pedal. Use **NAM / IR** to choose the list.
+The left column lists files on the pedal. Use **NAM / IR** to choose the list; with NAM Loader 1.5 or later,
+**Presets** shows its 8 presets.
 The right column shows the selected file and controls for adding files.
 
 ## Add a capture
@@ -62,6 +63,15 @@ Check its IR choice after replacement. Replacing an IR changes the cabinet sound
 
 Gate and EQ affect the sound as you play. The pedal saves them with the capture.
 You can also edit a capture that is not playing; the next time you select it, the pedal uses those settings.
+
+## Presets
+
+With NAM Loader 1.5 or later and Launchpad 0.5 or later, the **Presets** list shows the pedal's 8 presets. A preset
+holds a capture, its IR or none, and its gate, EQ and levels. Select one to see what it holds, load it on the pedal,
+rename it, or save the pedal's current sound into it.
+
+**While bypassed** sets what you hear when you hold the foot switch to bypass: **Guitar** (dry) or **Muted**, to tune
+quietly. The pedal shows its tuner either way.
 
 ## When the pedal is full
 

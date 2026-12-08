@@ -47,7 +47,9 @@
 #ifndef GP5_BOARD_GP50_H
 #define GP5_BOARD_GP50_H
 
-#define BOARD_NAME "GP-50"
+#define BOARD_USB_MAKER "GP-50 Open"      /* kept apart from the GP-5's "OpenGP5": GP-5 tools must never take a GP-50 */
+#define BOARD_USB_PRODUCT "GP-50 Open FW" /* tools/gp50_flash.py looks for it */
+#define BOARD_USB_MIDI "GP-50 Open MIDI"
 #define BOARD_CTL_IMPL "board_gp50.h"
 
 #define GP5_SCREEN_W 160
