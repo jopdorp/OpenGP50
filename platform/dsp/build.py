@@ -85,6 +85,8 @@ def main():
         version, size = (b"V105", GP50_SEC_LEN) if a.gp50_raw else (b"V106", SEC_LEN)
         header = b"\xff" * 8 + version + struct.pack("<I", VTOR) + bytes(HDR_LEN - 16)
         assert HDR_LEN + len(img) <= size
+        if a.gp50_raw and VTOR + len(img) > 0xC000:
+            print(f"warning: the GP-50 DSP image ends at {VTOR + len(img):#x}; none ending above 0xc000 has started on a pedal yet")
         new = header + img + b"\xff" * (size - HDR_LEN - len(img))
         if a.gp50_raw:
             blob = new
