@@ -15,7 +15,7 @@
  *   GP5_FLASH_STORE, GP5_FLASH_AREA(_SIZE), BOARD_HAS_FILES   writable flash
  *   BOARD_PWM_LEDS                     LEDs on control GPIO, driven by the timer 2 interrupt
  *   BOARD_VOLUME_KNOB                  an analog volume knob sets the output level
- *   BOARD_LOADER_VIA_RESET             update mode: mark RAM and reset (else: ack, then jump)
+ *   BOARD_BOOT_GUARD                   a new app runs on trial and falls back to update mode (boot_guard.c)
  *   BOARD_RAW_TOOLS                    host commands 7E 02..08 (raw DSP link, flash tools)
  *   BOARD_DSP_UART, BOARD_AIF_*        DSP side: link UART, audio interface FIFOs and set-up
  *   BOARD_CODEC_I2C                    the DSP sets the codecs up over I2C (and reports NACKs)

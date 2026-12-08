@@ -6,7 +6,8 @@
  * the command sequences follow what the vendor driver was observed to do, docs: platform/README.md).
  *
  * Only the board's storage area can be erased or written (GP5_FLASH_AREA, platform/board/): every other address is
- * refused, so the factory loader (0x0 .. 0xFFFF), the app and Valeton's data are out of reach. The flash commands run
+ * refused, so the factory loader (0x0 .. 0xFFFF), the app and Valeton's data are out of reach. The one exception: bits of
+ * the running app's trial record may be programmed (never erased), boot_guard.c. The flash commands run
  * from RAM (the app itself runs from this flash).
  * Since 1.1 an erase or program no longer holds interrupts for its whole length: it is suspended whenever an
  * interrupt waits, the handlers run, and it resumes (hal/flash.c), so the audio link keeps its step. An erase can also

@@ -86,6 +86,7 @@ static inline void board_sample(void) {}
 static inline int board_foot(uint32_t a, uint32_t b) { (void)b; return !(a & FOOT_PIN); }
 static inline int board_para(uint32_t a, uint32_t b) { (void)a; return !(b & PARA_PIN); }
 static inline void board_dispatch(void) {}
+static inline void board_prepare_update(void) {}
 static inline void board_leds(uint32_t colour) { led_set_effect(colour); }
 
 /* PARA quadrature step table, index = (previous AB << 2) | current AB; a detent every 2 steps: at 11 and at 00 */

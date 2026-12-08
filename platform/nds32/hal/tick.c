@@ -1,5 +1,7 @@
 #include "tick.h"
 #include "timer.h"
+#include "wdg.h"
+#include "../../board/board.h"
 #if defined(__nds32__)
 #include <nds32_intrinsic.h>
 #endif
@@ -8,6 +10,9 @@
  * this file); everything of ours reads it through gp5_ms(). */
 volatile uint32_t gSysTick = 0;      /* "= 0" matters: a tentative definition would still pull in the vendor's object */
 #define ms_count gSysTick
+#if BOARD_BOOT_GUARD
+volatile uint32_t gp5_wdg_until;
+#endif
 
 void gp5_tick_setup(void)
 {
@@ -41,6 +46,9 @@ int gp5_timeout_expired(gp5_timeout_t *t)
 void SystickInterrupt(void)
 {
     gp5_timer_int_clear(1);
+#if BOARD_BOOT_GUARD
+    if ((int32_t)(gp5_wdg_until - ms_count) > 0) gp5_wdg_feed();
+#endif
 #if defined(__nds32__) && defined(GP5_CTL_MHZ)
     {
         static uint32_t last, acc;

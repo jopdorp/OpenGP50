@@ -24,6 +24,7 @@ SECTIONS
         . = ALIGN(4);
     } > APP
     .ex9.itable : { *(.ex9.itable) } > APP
+    .bootrec : { KEEP(*(.bootrec)) } > APP                     /* the app's trial record, FF as flashed (boot_guard.c) */
     .rodata : {
         *(.rodata .rodata.* .gnu.linkonce.r.*)
         *(.sdata2 .sdata2.*)

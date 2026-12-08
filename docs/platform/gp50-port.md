@@ -264,18 +264,19 @@ python3 tools/gp50_flash.py flash build/GP-50_tremolo-experimental.bin --stock "
 python3 tools/gp50_flash.py restore "GP-50 Firmware V1.0.5.zip"
 ```
 
-The Andes simulator can replay the custom app's warm handoff.
+The warm handoff (stock's, straight from the running app) restarted our app instead on the pedal, twice
+(2026-11-26), while stock's own worked. The GP-50 now takes the GP-5's way: `11 6F` restarts the chip with the
+hand-over mark set and the next start hands over before anything else runs, with the stock output sequence first.
+
+A new app also runs on trial (`platform/nds32/boot_guard.c`): until the computer has talked to it for five seconds
+the hardware watchdog runs, fed only while the main loop passes and for at most a minute, and after three
+unconfirmed starts the app hands over to update mode at start-up. `tools/iterate.py <package>` flashes and checks a
+build unattended (`--dry-run good|spin|nolink` against a simulated pedal). The simulator replays it:
 
 ```sh
 platform/build_firmware.sh --gp50-emu tremolo
-python3 tools/stock_control_emu.py --gp50-app build/GP-50_tremolo/control.elf --gp50-warm-handoff
+python3 tools/stock_control_emu.py --gp50-app build/GP-50_tremolo/control.elf --gp50-guard
 ```
-
-The fixture checks that the app stays running if the host fails to receive
-the update acknowledgment. Once the host takes it, the app follows the stock
-GP-50 sequence of two control output updates, two settle delays and a direct
-handoff to the resident loader at address zero. The simulator stops at the
-loader entry. The official update does not include the loader.
 
 ### Processor link and USB
 

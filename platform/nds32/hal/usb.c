@@ -217,11 +217,6 @@ int gp5_usb_bulk_send(unsigned ep, const uint8_t *buf, int len, uint32_t ms)
     unsigned idx = ep & 0xFu, n;
 
     INDEX = (uint8_t)idx;
-#if !BOARD_LOADER_VIA_RESET
-    /* A timed-out packet can still be in the FIFO: wait for a later call after the host drains it, so the loader
-     * jump follows an acknowledgement the host really took (proto.c). */
-    if (CSR8 & 0x3u) return GP5_USB_FAILED;
-#endif
     do {
         n = len < 0x41 ? (unsigned)len : 64u;
         fifo_write(idx, buf, n);

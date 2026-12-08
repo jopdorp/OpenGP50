@@ -42,6 +42,7 @@
  *  Codec I2C                          bit-banged, DSP GPIO 8 SDA / 9 SCL        measured (0x10 ACKs)
  *  Main 1/4" out                      ES8156 through a switched analog stage    guessed (no second DAC found)
  *  Flash: loader / app                0x0..0xFFFF / 0x10000..0x162FFF           dump (stock app to 0x165338)
+ *  Flash: boot trial record          256 B page inside the app (.bootrec)      ours (boot_guard.c)
  *  Flash: our journal                 0x163000..0x164FFF, inside the stock app  ours (stock reflash erases it)
  *  Flash: stock data, keep out        0x176000, 0x190000, 0x1F3000, 0x1FF000,   dump
  *                                     0x114000..0x1CFFFF (DSP assets, user IR)
@@ -104,7 +105,7 @@
 
 #define BOARD_PWM_LEDS 0
 #define BOARD_VOLUME_KNOB 0
-#define BOARD_LOADER_VIA_RESET 0
+#define BOARD_BOOT_GUARD 1
 #define BOARD_RAW_TOOLS 0
 
 /* Audio link (USB audio, tuner): not built for the GP-50 yet (platform/manifest.py on_gp50). Control-side SPI slave

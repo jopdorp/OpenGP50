@@ -57,7 +57,7 @@
 
 #define BOARD_PWM_LEDS 1
 #define BOARD_VOLUME_KNOB 1
-#define BOARD_LOADER_VIA_RESET 1
+#define BOARD_BOOT_GUARD 0
 #define BOARD_RAW_TOOLS 1
 
 /* the audio link's control-side SPI slave (hal/spis.c): A20..A23, A23 = chip select (vendor gpio.h: spis_cs_1) */

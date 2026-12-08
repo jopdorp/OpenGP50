@@ -18,3 +18,9 @@ void gp5_wdg_enable_1s(void)
     R(0x04) = 1;
     R(0x08) = 1;
 }
+
+void gp5_wdg_feed(void)
+{
+    R(0x14) = 1;
+    R(0x18) = 1;
+}

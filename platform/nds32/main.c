@@ -29,6 +29,11 @@ void gp5_store_tidy(void);
 #include "start/irq.h"
 #include "usb_midi.h"
 #include "proto.h"
+#if BOARD_BOOT_GUARD
+#include "boot_guard.h"
+#else
+#define boot_guard_start() 0
+#endif
 void gp5_link_stop(void);                    /* audio_link.c */
 int gp5_link_running(void);
 /* The hand-over mark: the top 32 bytes of RAM, outside the app's RAM (start/app.ld). Survives a system reset. */
@@ -358,6 +363,17 @@ static void host_dsp_cmd(void)
         pl[2] = 1; pl[3] = GP5_VERSION_MAJOR; pl[4] = GP5_VERSION_MINOR; pl[5] = GP5_VERSION_PATCH; n = 6;
         for (i = 0; nm[i] && i < 32; i++) pl[n++] = (uint8_t)nm[i];
         pl[n++] = 0;
+#if BOARD_BOOT_GUARD
+    } else if (proto_req[1] == 0x1A && proto_req_len == 2) {
+        /* boot guard and build: 7E 1A -> 7E 1A 1 <on trial> <trials used> <trials allowed> <built u32> <board\0> <sha\0> */
+        uint32_t t = gp5_ident.built;
+        pl[2] = 1; pl[3] = (uint8_t)boot_trial; pl[4] = (uint8_t)boot_guard_tries(); pl[5] = BOOT_TRIALS;
+        pl[6] = (uint8_t)t; pl[7] = (uint8_t)(t >> 8); pl[8] = (uint8_t)(t >> 16); pl[9] = (uint8_t)(t >> 24); n = 10;
+        for (i = 0; i < sizeof gp5_ident.board && gp5_ident.board[i]; i++) pl[n++] = (uint8_t)gp5_ident.board[i];
+        pl[n++] = 0;
+        for (i = 0; i < sizeof gp5_ident.sha && gp5_ident.sha[i]; i++) pl[n++] = (uint8_t)gp5_ident.sha[i];
+        pl[n++] = 0;
+#endif
     } else if (proto_req[1] == 0x16 && proto_req_len == 4) {
         /* the firmware's metadata block (1.0, platform/manifest.py): 7E 16 <offset u16> -> 7E 16 <1> <total u16>
          * <up to 48 bytes from offset>; 7E 16 <0> for a firmware built without a manifest */
@@ -653,6 +669,12 @@ static void monitor(void)
 #endif
 
     for (;;) {
+#if BOARD_BOOT_GUARD
+        if (boot_trial) {                            /* unconfirmed after a minute: let the watchdog end the trial */
+            if (gp5_ms() < 60000) gp5_wdg_until = gp5_ms() + 2000;
+            if (gp5_ms() >= 5000 && proto_frames) { gp5_wdg_disable(); gp5_wdg_until = 0; boot_guard_confirm(); }
+        }
+#endif
         {   static uint32_t c_prev;                  /* the main loop's longest pass (7E 14) */
             uint32_t c = __nds32__mfsr(NDS32_SR_PFMC0);
             if (c_prev && !loop_skip && c - c_prev > loop_worst && gp5_ms() > 5000u) loop_worst = c - c_prev;
@@ -679,7 +701,6 @@ static void monitor(void)
                 else if (cin == 0xFu && mbuf[i + 1] >= 0xF8u) fw_midi(mbuf + i + 1, 1u);
             }
             r = proto_feed(mbuf + i);
-#if BOARD_LOADER_VIA_RESET
             if (r == PROTO_TO_LOADER) {
                 put_line(4, "TO LOADER", yellow, black);
                 /* The DSP goes quiet first (its firmware's processing paused, plain passthrough): the loader talks
@@ -700,12 +721,6 @@ static void monitor(void)
                 *(volatile uint32_t *)0x40022008u = 1;   /* system reset (the vendor's Reset_McuSystem) */
                 for (;;) ;
             }
-#else
-            if (r == PROTO_TO_LOADER) {
-                board_prepare_update();
-                loader_handover();
-            }
-#endif
             if (r == PROTO_DSP) {
                 if (proto_req[1] == 0x00) { host_asked = 1; asked_port = (uint8_t)port; }
                 else host_dsp_cmd();
@@ -881,12 +896,11 @@ int main(void)
 
     board_init();
     board_controls_init();
-#if BOARD_LOADER_VIA_RESET
-    if (HANDOVER_MARK[0] == HANDOVER_MAGIC && HANDOVER_MARK[1] == ~HANDOVER_MAGIC) {
+    if ((HANDOVER_MARK[0] == HANDOVER_MAGIC && HANDOVER_MARK[1] == ~HANDOVER_MAGIC) || boot_guard_start()) {
         HANDOVER_MARK[0] = 0; HANDOVER_MARK[1] = 0;      /* once only */
-        loader_handover();                       /* the host asked for update mode before this restart */
+        board_prepare_update();
+        loader_handover();                       /* the host asked for update mode before this restart, or a new app failed */
     }
-#endif
     gp5_stage = 3;
 
     gp5_spim_clear_int();
@@ -925,6 +939,9 @@ int main(void)
         gp5_bt_start();
         while (gp5_ms() - t < 900u) { }          /* the logo's 1.5 s in all, as without Bluetooth */
     }
+#endif
+#if BOARD_BOOT_GUARD
+    if (boot_trial) { gp5_wdg_until = gp5_ms() + 10000; gp5_wdg_enable_1s(); }   /* 10 s to reach the main loop */
 #endif
     gp5_stage = 8;
     usb_midi_init();                             /* attaches to the host (D+ pull-up) */

@@ -24,6 +24,7 @@ if [ "${GP50_BOARD:-0}" = 1 ]; then
   CF="$CF -DGP50_BOARD=1"
   LF="-Wl,--mno-ex9"
   BOARD="$APP/board_gp50.c"
+  CF="$CF -DGP5_BUILD_SHA=\"$(git -C "$ROOT" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)$(git -C "$ROOT" diff --quiet HEAD 2>/dev/null || echo +)\" -DGP5_BUILD_TIME=${SOURCE_DATE_EPOCH:-$(date +%s)}u"
 fi
 if [ -n "${GP50_DAC_OFF:-}" ]; then CF="$CF -DGP50_DAC_OFF"; fi        # GP-50 bench build: the control chip's DACs off, as stock
 if [ -n "${GP5_DEBUG_PEEK:-}" ]; then CF="$CF -DGP5_DEBUG_PEEK"; fi     # debug builds: 7E 0A / 7E 0B read registers over USB
@@ -42,7 +43,7 @@ BT_SRC=()                           # Bluetooth (firmware.json "bluetooth": true
 case " $CF " in *" -DGP5_BLUETOOTH "*) BT_SRC=("$APP/bt/radio.c" "$APP/bt/ble.c" "$APP/bt/gp5_bt.c") ;; esac
 
 # Platform (start-up, drivers in hal/, USB-MIDI, DSP link, LEDs, screen) + the firmware's own code.
-for f in "$APP/main.c" "$APP/led.c" "$APP/usb_midi.c" "$APP/proto.c" "$APP/dsp_link.c" "$APP/dsp_ctl.c" "$APP/hal/gpio.c" "$APP/hal/wdg.c" "$APP/hal/spim.c" "$APP/hal/adc.c" "$APP/hal/uart0.c" "$APP/hal/timer.c" "$APP/hal/tick.c" "$APP/hal/backlight.c" "$APP/hal/clock.c" "$APP/hal/usb.c" "$APP/hal/flash.c" "$APP/hal/spis.c" "$APP/audio_link.c" "$APP/text.c" "$APP/gp5_store.c" "$APP/gp5_files.c" "$APP/gp5_params.c" "$APP/gp5_ui.c" "$APP/gp5_log.c" "$APP/gp5_tuner.c" ${META:+"$META"} "$FW"/*.c \
+for f in "$APP/main.c" "$APP/led.c" "$APP/usb_midi.c" "$APP/proto.c" "$APP/dsp_link.c" "$APP/dsp_ctl.c" "$APP/hal/gpio.c" "$APP/hal/wdg.c" "$APP/hal/spim.c" "$APP/hal/adc.c" "$APP/hal/uart0.c" "$APP/hal/timer.c" "$APP/hal/tick.c" "$APP/hal/backlight.c" "$APP/hal/clock.c" "$APP/hal/usb.c" "$APP/hal/flash.c" "$APP/hal/spis.c" "$APP/audio_link.c" "$APP/text.c" "$APP/gp5_store.c" "$APP/gp5_files.c" "$APP/gp5_params.c" "$APP/gp5_ui.c" "$APP/gp5_log.c" "$APP/gp5_tuner.c" "$APP/boot_guard.c" ${META:+"$META"} "$FW"/*.c \
          ${BT_SRC[@]+"${BT_SRC[@]}"} ${USB_SRC[@]+"${USB_SRC[@]}"} \
          "$APP/start/vectors.S" "$APP/start/startup.c" "$APP/start/irq.c" "$APP/start/cache.c" ${BOARD:+"$BOARD"}; do
   b=$(basename "$f"); X=

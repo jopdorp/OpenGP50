@@ -74,12 +74,6 @@ static uint8_t crc8(uint8_t c, const uint8_t *d, unsigned n)
 
 /* Send one framed message (payload up to PROTO_REPLY_MAX bytes) as USB-MIDI SysEx packets, 64 bytes
  * (16 events) per bulk write, to the port the request came from (proto_port). */
-#if !BOARD_LOADER_VIA_RESET
-static bool reply_taken;                        /* the last reply reached the host: the loader jump waits for that */
-#define TAKEN(ok) (reply_taken = (ok))
-#else
-#define TAKEN(ok) (ok)
-#endif
 void proto_reply(uint8_t cls, uint8_t index, const uint8_t *pl, unsigned len)
 {
     static uint8_t body[4 + PROTO_REPLY_MAX], wire[2 + 2 * sizeof body];
@@ -102,9 +96,9 @@ void proto_reply(uint8_t cls, uint8_t index, const uint8_t *pl, unsigned len)
         pkt[n + 2] = left > 1 ? wire[i + 1] : 0;
         pkt[n + 3] = left > 2 ? wire[i + 2] : 0;
         n += 4;
-        if (n == sizeof pkt) { if (!TAKEN(port_write(pkt, n))) return; n = 0; }
+        if (n == sizeof pkt) { if (!port_write(pkt, n)) return; n = 0; }
     }
-    if (n) TAKEN(port_write(pkt, n));
+    if (n) port_write(pkt, n);
 }
 
 static int frame_done(void)
@@ -126,9 +120,6 @@ static int frame_done(void)
 
     if (body[1] == 0x01 && len == 2 && body[4] == 0x11 && body[5] == 0x6F) {
         proto_reply(0x01, 0, ack, 3);
-#if !BOARD_LOADER_VIA_RESET
-        if (!reply_taken) return PROTO_NONE;
-#endif
         return PROTO_TO_LOADER;
     }
     if (body[1] == 0x01 && len >= 2 && len <= sizeof proto_req && body[4] == 0x7E) {

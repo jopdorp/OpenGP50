@@ -244,9 +244,19 @@ int gp5_flash_erase(uint32_t addr)
     return r < 0 ? -1 : 0;
 }
 
+#if BOARD_BOOT_GUARD
+extern const uint32_t gp5_bootrec[64];
+static int in_bootrec(uint32_t addr, unsigned len)        /* the app's own trial record (boot_guard.c): program only */
+{
+    return addr >= (uint32_t)gp5_bootrec && len <= sizeof gp5_bootrec && addr - (uint32_t)gp5_bootrec <= sizeof gp5_bootrec - len;
+}
+#else
+#define in_bootrec(addr, len) 0
+#endif
+
 int gp5_flash_program(uint32_t addr, const uint32_t *src, unsigned len)
 {
-    if (!len || (len & 3u) || (addr & 3u) || !in_store(addr, len)) return -1;
+    if (!len || (len & 3u) || (addr & 3u) || !(in_store(addr, len) || in_bootrec(addr, len))) return -1;
     finish();
     while (len) {
         unsigned n = GP5_FLASH_PAGE - (addr & (GP5_FLASH_PAGE - 1u));    /* never across a page */

@@ -10,6 +10,7 @@ import re
 import runpy
 import select
 import stat
+import struct
 import sys
 import time
 import zipfile
@@ -112,14 +113,14 @@ def endpoints(identity, sys_sound=Path("/sys/class/sound"), proc_sound=Path("/pr
 
 
 class RawMidi:
-    def __init__(self, device):
+    def __init__(self, device, identity=LOADER_USB):
         self.fd = os.open(device.node, os.O_RDWR | os.O_NONBLOCK | os.O_NOFOLLOW)
         self.frames = deque()
         self.frame = bytearray()
         try:
             info = os.fstat(self.fd)
-            if not stat.S_ISCHR(info.st_mode) or info.st_rdev != device.rdev or endpoints(LOADER_USB) != [device]:
-                raise Problem("GP-50 loader USB identity changed while opening its MIDI port")
+            if not stat.S_ISCHR(info.st_mode) or info.st_rdev != device.rdev or endpoints(identity) != [device]:
+                raise Problem(f"{identity[2]} USB identity changed while opening its MIDI port")
         except BaseException:
             os.close(self.fd)
             raise
@@ -176,6 +177,19 @@ def reply(link, prefix, length, timeout):
         cls, idx, size, payload, valid = parse_sysex(raw)
         if valid and (cls, idx, size) == (CLASS_CMD, 0, length) and payload.startswith(prefix):
             return payload
+    return None
+
+
+def app_status(link, wait):
+    """7E 1A of the OpenGP5 app (boot_guard.c): (on trial, trials used, built, board, sha) or None."""
+    link.flush()
+    link.send(build_sysex(CLASS_CMD, 0, b"\x7e\x1a"))
+    end = time.monotonic() + wait
+    while (raw := link.recv(max(0.0, end - time.monotonic()))) is not None:
+        cls, _, _, payload, valid = parse_sysex(raw)
+        if valid and cls == CLASS_CMD and payload[:3] == b"\x7e\x1a\x01" and len(payload) >= 10:
+            board, sha = (payload[10:].split(b"\0") + [b"", b""])[:2]
+            return payload[3], payload[4], struct.unpack_from("<I", payload, 6)[0], board.decode(), sha.decode()
     return None
 
 
@@ -238,6 +252,22 @@ def run_session(link, sections, say):
         raise
 
 
+def confirm(device):
+    """A new app runs on trial until the computer has talked to it for a few seconds (boot_guard.c)."""
+    link = RawMidi(device, OPEN_USB)
+    try:
+        end = time.monotonic() + 15
+        while time.monotonic() < end:
+            got = app_status(link, Timing.reply)
+            if got and not got[0]:
+                say("the new app confirmed itself")
+                return
+            time.sleep(0.5)
+    finally:
+        link.close()
+    say("the new app did not confirm itself: after three starts without a computer it returns to update mode")
+
+
 def say(line):
     print(line, flush=True)
 
@@ -284,8 +314,11 @@ def main(argv=None):
         expected = OPEN_USB if args.action == "flash" else STOCK_USB
         end = time.monotonic() + Timing.reenum
         while time.monotonic() < end:
-            if any(item.usb_port == device.usb_port for item in endpoints(expected)):
+            app = [item for item in endpoints(expected) if item.usb_port == device.usb_port]
+            if app:
                 say(f"{expected[2]} reappeared on USB at {device.usb_port.name}")
+                if args.action == "flash":
+                    confirm(app[0])
                 return 0
             time.sleep(Timing.poll)
         raise Problem(f"both sections were acknowledged, but {expected[2]} did not reappear on the same USB port")
