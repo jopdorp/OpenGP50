@@ -1,11 +1,13 @@
 #include <SDL.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "live.h"
+#include "../board/board.h"
 #include "../nds32/font5x7.h"
 
-enum { WIDTH = 912, HEIGHT = 520, LCD_W = 160, LCD_H = 128, KNOB_Y = 161, DRAG_STEP = 8 };
+enum { WIDTH = 912, HEIGHT = 520, LCD_W = GP5_SCREEN_W, LCD_H = GP5_SCREEN_H, KNOB_Y = 161, DRAG_STEP = 8 };
 enum { MOUSE = 1, KEY = 2 };
 
 static const uint32_t ink = 0xe8edf3, muted = 0xa0abb9, accent = 0x73d2c3;
@@ -39,7 +41,7 @@ static const struct {
 struct ui_state {
     int rotation[SDL_arraysize(knobs)];
     unsigned pressed[SDL_arraysize(buttons)];
-    int knob, button, delta, click;
+    int knob, button, delta, click, expression;
     bool dragged, demo_playing;
 };
 
@@ -120,6 +122,9 @@ static void redraw(SDL_Renderer *r, SDL_Texture *screen, const char *title,
         center_text(r, x, 198, 2, ink, knobs[i].label);
         center_text(r, x, 219, 1, muted, knobs[i].keys);
     }
+    char exp[24];
+    snprintf(exp, sizeof exp, "EXP %3d  Z / C", ui->expression);
+    text(r, 531, 233, 1, muted, exp);
     for (unsigned i = 0; i < SDL_arraysize(buttons); i++) {
         SDL_Rect button = buttons[i].rect;
         bool down = ui->pressed[i] != 0;
@@ -143,7 +148,6 @@ static void redraw(SDL_Renderer *r, SDL_Texture *screen, const char *title,
     fill(r, 24, 474, WIDTH - 48, 1, 0x303843);
     snprintf(audio, sizeof audio, "JACK: OpenGP5 GP-50 / in, out_l, out_r | DSP %u Hz", rate);
     text(r, 24, 490, 2, muted, audio);
-    SDL_RenderPresent(r);
 }
 
 static void turn(struct ui_state *ui, int index, int change)
@@ -160,6 +164,48 @@ static void press(struct ui_state *ui, int index, unsigned source, bool down)
     else ui->pressed[index] &= ~source;
     bool now = ui->pressed[index] != 0;
     if (was != now) sim_live_control(buttons[index].control, now);
+}
+
+static void expression(struct ui_state *ui, int value)
+{
+    ui->expression = value < 0 ? 0 : value > 255 ? 255 : value;
+    sim_live_control(SIM_EXPRESSION, ui->expression);
+}
+
+/* GP5_LIVE_SCRIPT: timed controls as simulate.py writes them ("ms op a1 a2"), and "shot NAME" saves the window
+ * as NAME.bmp in GP5_LIVE_SHOTS: the live window tested without a person at it. */
+static void play_script(SDL_Renderer *r, struct ui_state *ui, Uint32 now)
+{
+    static FILE *script;
+    static int done;
+    static long at, a1, a2;
+    static char op[64], arg[64];
+    char line[160];
+    if (done) return;
+    if (!script && !(script = fopen(getenv("GP5_LIVE_SCRIPT") ? getenv("GP5_LIVE_SCRIPT") : "", "r"))) { done = 1; return; }
+    for (;;) {
+        if (!op[0]) {
+            if (!fgets(line, sizeof line, script)) { fclose(script); done = 1; return; }
+            arg[0] = 0; a1 = a2 = 0;
+            if (sscanf(line, "%ld %63s %63s %ld", &at, op, arg, &a2) < 2) { op[0] = 0; continue; }
+            a1 = strtol(arg, NULL, 10);
+        }
+        if ((long)now < at) return;
+        if (!strcmp(op, "foot_down") || !strcmp(op, "foot_up")) press(ui, 0, KEY, op[5] == 'd');
+        else if (!strcmp(op, "para_down") || !strcmp(op, "para_up")) press(ui, 2, KEY, op[5] == 'd');
+        else if (!strcmp(op, "turn")) turn(ui, 3, (int)a1);
+        else if (!strcmp(op, "encoder") && a1 >= 0 && a1 < 3) turn(ui, (int)a1, (int)a2);
+        else if (!strcmp(op, "button") && a1 >= 0 && a1 < 5) press(ui, a1 == 4 ? 1 : 3 + (int)a1, KEY, a2 != 0);
+        else if (!strcmp(op, "expression")) expression(ui, (int)a1);
+        else if (!strcmp(op, "shot")) {
+            SDL_Surface *s = SDL_CreateRGBSurfaceWithFormat(0, WIDTH, HEIGHT, 32, SDL_PIXELFORMAT_ARGB8888);
+            char path[512];
+            snprintf(path, sizeof path, "%s/%s.bmp", getenv("GP5_LIVE_SHOTS") ? getenv("GP5_LIVE_SHOTS") : ".", arg);
+            if (s && !SDL_RenderReadPixels(r, NULL, SDL_PIXELFORMAT_ARGB8888, s->pixels, s->pitch)) SDL_SaveBMP(s, path);
+            SDL_FreeSurface(s);
+        }
+        op[0] = 0;
+    }
 }
 
 static int hit_knob(int x, int y)
@@ -216,6 +262,8 @@ static bool handle(SDL_Renderer *r, struct ui_state *ui, const SDL_Event *event)
             if (knobs[i].decrease == key) turn(ui, (int)i, -1);
             if (knobs[i].increase == key) turn(ui, (int)i, 1);
         }
+        if (down && key == SDLK_z) expression(ui, ui->expression - 16);
+        if (down && key == SDLK_c) expression(ui, ui->expression + 16);
         break;
     }
     case SDL_MOUSEBUTTONDOWN:
@@ -273,12 +321,15 @@ int sim_live_ui(const char *title, unsigned rate)
         SDL_SetWindowMinimumSize(window, WIDTH * 2 / 3, HEIGHT * 2 / 3);
         struct ui_state ui = { .button = -1, .knob = -1 };
         bool show = true;
+        Uint32 start = SDL_GetTicks();
         while (show && sim_live_running()) {
             SDL_Event event;
             while (show && SDL_PollEvent(&event)) show = handle(renderer, &ui, &event);
             if (show) {
                 ui.demo_playing = sim_live_demo_playing();
                 redraw(renderer, screen, title, &ui, rate);
+                play_script(renderer, &ui, SDL_GetTicks() - start);
+                SDL_RenderPresent(renderer);
                 SDL_Delay(16);
             }
         }
