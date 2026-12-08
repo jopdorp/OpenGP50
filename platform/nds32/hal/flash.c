@@ -248,6 +248,10 @@ int gp5_flash_erase(uint32_t addr)
 extern const uint32_t gp5_bootrec[64];
 static int in_bootrec(uint32_t addr, unsigned len)        /* the app's own trial record (boot_guard.c): program only */
 {
+#ifdef GP50_LOADER_PROBE
+    extern const uint32_t probe_log[1024];
+    if (addr >= (uint32_t)probe_log && len <= sizeof probe_log && addr - (uint32_t)probe_log <= sizeof probe_log - len) return 1;
+#endif
     return addr >= (uint32_t)gp5_bootrec && len <= sizeof gp5_bootrec && addr - (uint32_t)gp5_bootrec <= sizeof gp5_bootrec - len;
 }
 #else
