@@ -106,7 +106,11 @@
 #define BOARD_PWM_LEDS 0
 #define BOARD_VOLUME_KNOB 0
 #define BOARD_BOOT_GUARD 1
+#ifdef GP50_LOADER_PROBE                     /* bench builds: 7E 06 flash id and the other raw tools */
+#define BOARD_RAW_TOOLS 1
+#else
 #define BOARD_RAW_TOOLS 0
+#endif
 
 /* Audio link (USB audio, tuner): not built for the GP-50 yet (platform/manifest.py on_gp50). Control-side SPI slave
  * pins guessed as the GP-5's (table above); the DSP side (SPI1 pins in gp50_audio.h's mux) is the stock's. */
