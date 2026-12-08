@@ -58,6 +58,8 @@ __attribute__((weak)) void fw_para_up(void) {}
 __attribute__((weak)) void fw_para_click(void) {}
 __attribute__((weak)) void fw_para_hold(void) {}
 __attribute__((weak)) void fw_para_turn(int detents) { (void)detents; }
+__attribute__((weak)) unsigned fw_take_frame(uint8_t *payload, unsigned max) { (void)payload; (void)max; return 0; }
+__attribute__((weak)) void fw_frame_reply(const uint8_t *reply, unsigned n) { (void)reply; (void)n; }
 #ifdef GP50_BOARD
 __attribute__((weak)) void fw_gp50_encoder_turn(unsigned encoder, int detents) { (void)encoder; (void)detents; }
 __attribute__((weak)) void fw_gp50_button(unsigned button, int down) { (void)button; (void)down; }
@@ -234,6 +236,7 @@ void gp5_usb_audio_record(const int32_t *left, const int32_t *right) { (void)lef
 /* ---- the DSP half ---- */
 static void (*dsp_init)(const uint32_t *);
 static int (*dsp_command)(const uint8_t *, unsigned);
+static unsigned (*dsp_reply)(uint8_t *, unsigned);
 static void (*dsp_block)(const int32_t *, int32_t *, int32_t *);
 static int32_t *(*dsp_link)(int);
 static unsigned (*dsp_link_words)(void), (*dsp_rate)(void);
@@ -280,7 +283,7 @@ int sim_open(const char *dsp_path)
 {
     void *lib = dlopen(dsp_path, RTLD_NOW | RTLD_LOCAL);
     if (!lib) { fprintf(stderr, "%s\n", dlerror()); return 2; }
-    *(void **)&dsp_init = dlsym(lib, "sim_dsp_init"); *(void **)&dsp_command = dlsym(lib, "sim_dsp_command");
+    *(void **)&dsp_init = dlsym(lib, "sim_dsp_init"); *(void **)&dsp_command = dlsym(lib, "sim_dsp_command"); *(void **)&dsp_reply = dlsym(lib, "sim_dsp_reply");
     *(void **)&dsp_block = dlsym(lib, "sim_dsp_block"); *(void **)&dsp_link = dlsym(lib, "sim_dsp_link");
     *(void **)&dsp_link_words = dlsym(lib, "sim_dsp_link_words"); *(void **)&dsp_link_early = dlsym(lib, "sim_dsp_link_early"); *(void **)&dsp_rate = dlsym(lib, "sim_dsp_sample_rate");
     if (!dsp_init || !dsp_link_early || !dsp_command || !dsp_block || !dsp_link || !dsp_link_words || !dsp_rate) { fprintf(stderr, "not a sim_dsp library\n"); return 2; }
@@ -346,6 +349,11 @@ void sim_block(const int32_t *in, int32_t *out)
     while (gp5_params_take(&id, &v)) send_setting(id, v);
 #endif
     while (fw_take(&id, &v)) send_setting(id, v);
+    {   /* a frame takes the pedal's link about 10 ms (400 bytes at 460800 baud): one a 10 ms pass */
+        uint8_t frame[400], rep[256];
+        unsigned n = fw_take_frame(frame, sizeof frame);
+        if (n && dsp_reply) { dsp_reply(rep, 0); dsp_command(frame, n); fw_frame_reply(rep, dsp_reply(rep, sizeof rep)); }
+    }
     dsp_ctl_tuner_acked = dsp_ctl_tuner;
     gp5_tuner_poll();
     if (gp5_tuner_shown() != tuner_was) { tuner_was = gp5_tuner_shown(); force = 1; }

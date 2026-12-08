@@ -133,7 +133,8 @@ def build(fw, m, d, check=False, gp50=False, live=False):
     cc = ["cc", "-std=gnu11" if live else "-std=gnu99", "-Wall", "-Wno-unused-function", "-Werror=implicit-function-declaration", "-fno-builtin", "-g", *flags,
           *(["-fsanitize=address,undefined", "-fno-sanitize=shift-base", "-fno-omit-frame-pointer"] if check else [])]
     subprocess.run([*cc, "-O2", "-fPIC", "-shared", "-fvisibility=hidden", "-DGP5_HOST", f"-I{fw / 'dsp'}", f"-I{fw}",
-                    f"-I{plat / 'dsp'}", str(plat / "host/sim_dsp.c"), str(plat / "dsp/gp5_math.c"), "-o", str(lib)], check=True)
+                    f"-I{plat / 'dsp'}", str(plat / "host/sim_dsp.c"), str(plat / "dsp/gp5_math.c"),
+                    *os.environ.get("GP5_SIM_DSP_OBJECTS", "").split(), "-o", str(lib)], check=True)   # a firmware's prebuilt objects
     ctl = sorted((fw / "nds32").glob("*.c"))
     math_inline = any('#include "gp5_math.c"' in c.read_text(errors="replace") for c in ctl)
     subprocess.run([*cc, "-O1", "-DGP5_HOST", "-DUI_PANEL", "-DGP5_CTL_SIDE", f"-I{plat / 'nds32'}", f"-I{plat / 'host/include'}",

@@ -29,7 +29,8 @@ CFLAGS = ["-mcpu=cortex-m4", "-mthumb", "-mfloat-abi=hard", "-mfpu=fpv4-sp-d16",
           "-Wall", "-Wextra", "-Wdouble-promotion"]
 PINNED = ROOT / "fw-build" / "arm" / "bin"          # release/setup-toolchain.sh; else arm-none-eabi-* from PATH
 def tool(name): return str(PINNED / name) if (PINNED / name).exists() else name
-LIBS = ["-lgcc"]                         # the compiler's own helpers (64-bit division, double maths); no C library
+LIBS = os.environ.get("GP5_DSP_OBJECTS", "").split() + ["-lgcc"]   # a firmware's prebuilt objects; the compiler's own
+                                         # helpers (64-bit division, double maths); no C library
 
 
 # The DSP's stack is 4 KB and its variables lie right below it, so an overflow changes them silently (a test

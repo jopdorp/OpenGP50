@@ -15,15 +15,12 @@
 #define EXPORT __attribute__((visibility("default")))
 static const uint32_t *clock_ms;                     /* the simulation's time, for log lines */
 
+static uint8_t reply[256];
+static uint32_t reply_len;
 __attribute__((unused)) static void gp5_reply(const uint8_t *p, uint32_t n)
 {
-#ifdef SIM_LIVE
-    (void)p; (void)n;
-#else
-    fprintf(stderr, "dsp reply:");
-    for (uint32_t i = 0; i < n; i++) fprintf(stderr, " %02x", p[i]);
-    fprintf(stderr, "\n");
-#endif
+    reply_len = n < sizeof reply ? n : sizeof reply;
+    for (uint32_t i = 0; i < reply_len; i++) reply[i] = p[i];
 }
 __attribute__((unused)) static void gp5_ack(void) {}
 static void gp5_log(const char *fmt, ...)
@@ -62,6 +59,15 @@ EXPORT void sim_dsp_init(const uint32_t *ms)
     for (unsigned k = 0; k < GP5_NPARAMS; k++) gp5_param_values[k] = gp5_param_table[k].def;
 #endif
     fw_init();
+}
+
+/* the DSP's last reply to a command (max 0: forget it) */
+EXPORT unsigned sim_dsp_reply(uint8_t *p, unsigned max)
+{
+    unsigned n = reply_len < max ? reply_len : max;
+    for (unsigned i = 0; i < n; i++) p[i] = reply[i];
+    if (!max) reply_len = 0;
+    return n;
 }
 
 /* a link command from the control half (payload [cmd u16][len u16][fields]); 1 if the firmware took it */

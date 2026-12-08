@@ -56,6 +56,11 @@ void fw_storage_changed(void);            /* the computer changed this firmware'
  * live ids (Dreamcatcher's preset commands, for one). */
 void fw_dsp_ready(void);
 int fw_take(uint32_t *id, uint32_t *value);
+/* (1.1) A frame for the DSP's fw_command, sent as soon as the link is free, one a main-loop pass, without the
+ * settings' 20 ms pacing: payload [cmd u16 0x7F10..][len u16][fields], at most 400 bytes; return its length, 0 for
+ * none. The DSP's reply (gp5_reply), or nothing (n = 0) for a plain acknowledgement, comes to fw_frame_reply. */
+unsigned fw_take_frame(uint8_t *payload, unsigned max);
+void fw_frame_reply(const uint8_t *reply, unsigned n);
 unsigned fw_setting_count(void);
 int fw_param_get(uint32_t id, uint32_t *value);
 int fw_param_set(uint32_t id, uint32_t value);
