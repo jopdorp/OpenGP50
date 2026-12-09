@@ -233,6 +233,7 @@ void gp5_link_start(void (*on_block)(const int32_t *in, int32_t *out)) { link_cb
 void gp5_usb_audio_record(const int32_t *left, const int32_t *right) { (void)left; (void)right; }   /* (no USB here) */
 #endif
 
+void gp5_usb_audio_set_play_level(float gain) { (void)gain; }                                       /* (no USB playback here) */
 /* ---- the DSP half ---- */
 static void (*dsp_init)(const uint32_t *);
 static int (*dsp_command)(const uint8_t *, unsigned);

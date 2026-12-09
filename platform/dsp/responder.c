@@ -271,6 +271,7 @@ static void handle(const uint8_t *p, uint32_t n) {
 #if defined(GP5_USB_AUDIO) && defined(AUDIO_SPI1) && defined(GP5_FIRMWARE) && defined(AUDIO_LEVEL)
     case 0x7F06:                      /* USB audio (1.0): [cmd][12][1 = the pedal's own sound off at the outputs] */
         if (n >= 8) usb_direct_off = get32(p + 4) != 0;
+        if (n >= 12) usb_play_cut = get32(p + 8);
         send_ack();
         return;
 #endif

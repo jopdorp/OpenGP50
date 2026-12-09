@@ -229,6 +229,8 @@ static void spi1_block(void) {
  * it back (a DAW monitoring its input would otherwise be heard twice). Recording is unchanged. Glides over a block. */
 static volatile uint8_t usb_direct_off;
 static int32_t usb_direct_g = 65536;                           /* Q16, the level applied */
+static volatile uint32_t usb_play_cut;                         /* Q16 taken off the computer's playback (0x7F06 word 2) */
+static int32_t usb_play_g = 65536;
 static void usb_audio_block(int32_t *bl, int32_t *br) {
     const volatile uint32_t *play = (const volatile uint32_t *)(LINK_IN + 4u * GP5_USB_PLAY_AT);
 #ifndef GP5_USB_RECORD_CONTROL
@@ -247,9 +249,13 @@ static void usb_audio_block(int32_t *bl, int32_t *br) {
             usb_direct_g = g0 + d;
         }
     }
+    int32_t p0 = usb_play_g, pd = 65536 - (int32_t)usb_play_cut - p0;
+    usb_play_g = p0 + pd;
     for (int i = 0; i < 64; i++) {
         uint32_t w = play[i];
-        int64_t l = (int64_t)bl[i] + (int64_t)(int32_t)(w << 16), r = (int64_t)br[i] + (int64_t)(int32_t)(w & 0xFFFF0000u);
+        int32_t g = p0 + ((pd * (i + 1)) >> 6);
+        int64_t l = (int64_t)bl[i] + (((int64_t)(int32_t)(w << 16) * g) >> 16);
+        int64_t r = (int64_t)br[i] + (((int64_t)(int32_t)(w & 0xFFFF0000u) * g) >> 16);
         bl[i] = l > 0x7FFFFFFF ? 0x7FFFFFFF : l < -0x7FFFFFFF - 1 ? -0x7FFFFFFF - 1 : (int32_t)l;
         br[i] = r > 0x7FFFFFFF ? 0x7FFFFFFF : r < -0x7FFFFFFF - 1 ? -0x7FFFFFFF - 1 : (int32_t)r;
     }

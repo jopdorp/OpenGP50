@@ -186,5 +186,6 @@ void gp5_tuner_sound(int dry);
  * The computer sets it too (7E 19); it isn't kept over a restart unless the firmware stores it. */
 void gp5_usb_audio_set_direct(int on);
 int gp5_usb_audio_direct(void);
+void gp5_usb_audio_set_play_level(float gain);   /* the computer's playback at the outputs, 0..1 (1, the default) */
 #endif
 #endif

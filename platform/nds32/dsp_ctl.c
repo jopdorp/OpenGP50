@@ -12,6 +12,7 @@
 
 uint8_t dsp_ctl_step;
 volatile uint8_t dsp_ctl_direct_off;
+volatile uint32_t dsp_ctl_play_cut;
 volatile uint8_t dsp_ctl_tuner, dsp_ctl_tuner_acked;    /* gp5_tuner.h */
 uint32_t dsp_ctl_naks;
 
@@ -77,13 +78,15 @@ void dsp_ctl_poll(int dsp_ready, unsigned level)
     }
     {
         static uint8_t sent_direct;                                /* the DSP starts with the pedal's sound on */
+        static uint32_t sent_cut;
         uint8_t want = dsp_ctl_direct_off;
-        if (want != sent_direct) {
+        uint32_t cut = dsp_ctl_play_cut;
+        if (want != sent_direct || cut != sent_cut) {
             static uint8_t buf[0x0C];
             uint8_t rep[8], st;
-            put16(buf, 0x7F06); put16(buf + 2, 0x0C); put32(buf + 4, want); put32(buf + 8, 0);
+            put16(buf, 0x7F06); put16(buf + 2, 0x0C); put32(buf + 4, want); put32(buf + 8, cut);
             dsp_link_raw(buf, 0x0C, rep, sizeof rep, 40, &st);
-            if (st == 0x14) sent_direct = want; else dsp_ctl_naks++;
+            if (st == 0x14) sent_direct = want, sent_cut = cut; else dsp_ctl_naks++;
             next = gp5_ms() + 20;
             return;
         }

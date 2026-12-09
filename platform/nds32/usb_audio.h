@@ -13,6 +13,7 @@ unsigned usb_audio_get_interface(unsigned intf);
 /* The pedal's own sound at the outputs while the computer plays into the pedal (1 = on, the default). Off: only the
  * computer's playback is heard, so a DAW monitoring the pedal doesn't double it. Not kept over a restart. */
 void gp5_usb_audio_set_direct(int on);
+void gp5_usb_audio_set_play_level(float gain);
 int gp5_usb_audio_direct(void);
 void usb_audio_poll(void);                     /* main loop: passes the setting on to the DSP while the computer plays */
 void usb_audio_link_block(const int32_t *in, int32_t *out, uint32_t t0);   /* audio_link.c: every block, after on_block;

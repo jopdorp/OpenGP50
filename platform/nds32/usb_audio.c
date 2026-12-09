@@ -325,6 +325,7 @@ int usb_audio_set_interface(unsigned intf, unsigned alt)
 static uint8_t direct_off;
 void gp5_usb_audio_set_direct(int on) { direct_off = !on; }
 int gp5_usb_audio_direct(void) { return !direct_off; }
+void gp5_usb_audio_set_play_level(float gain) { dsp_ctl_play_cut = gain >= 1.0f ? 0u : gain <= 0.0f ? 65536u : 65536u - (uint32_t)(gain * 65536.0f); }
 void usb_audio_poll(void)
 {
     dsp_ctl_direct_off = direct_off && play_on;  /* nothing playing: the pedal's own sound */

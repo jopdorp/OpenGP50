@@ -21,6 +21,7 @@ void dsp_ctl_poll(int dsp_ready, unsigned level);
 /* USB audio (1.0): 1 = the DSP leaves the pedal's own sound out of the outputs (command 0x7F06). Set by the main loop;
  * dsp_ctl_poll() sends it after start-up and whenever it changes. */
 extern volatile uint8_t dsp_ctl_direct_off;
+extern volatile uint32_t dsp_ctl_play_cut;        /* Q16 taken off the computer's playback, sent with 0x7F06 */
 
 /* Builders (no hardware; also used by the host-side test). Each returns the payload length. */
 unsigned dsp_ctl_step_payload(unsigned step, unsigned level, uint8_t *p);
