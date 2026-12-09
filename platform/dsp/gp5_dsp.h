@@ -34,7 +34,9 @@
 #define GP5_DEPRECATED(instead) __attribute__((deprecated(instead)))
 #endif
 
-#define GP5_BLOCK       64u
+#ifndef GP5_BLOCK
+#define GP5_BLOCK       64u                              /* firmware.json audio.block (1.2): 16, 32, 48 or 64 */
+#endif
 #ifndef GP5_SAMPLE_RATE
 #define GP5_SAMPLE_RATE 44100u
 #endif

@@ -22,7 +22,8 @@ FIELDS = {"id": str, "name": str, "version": str, "author": str, "url": str, "li
           "platform": str, "audio": dict, "control": dict, "presets": int, "legacy_tag": str, "bluetooth": bool,
           "usb_audio": (bool, dict)}
 REQUIRED = ("id", "name", "version")
-AUDIO = {"sample_rate": (44100, 48000), "link_words": None, "link_early": (False, True), "link": (False, True)}
+AUDIO = {"sample_rate": (44100, 48000), "link_words": None, "link_early": (False, True), "link": (False, True),
+         "block": (16, 32, 48, 64), "link_pipelined": (False, True)}
 CONTROL = {"mhz": (288, 320)}
 LINK_WORDS_MAX = 264                                     # the most measured to run reliably (48 kHz, 2026-11-16)
 USB_WORDS = 64                                           # USB audio's share of the link per direction (64 frames, stereo 16-bit)
@@ -137,21 +138,26 @@ def flags(m, folder=None):
     """-D flags (the same macros firmwares used to #define themselves)"""
     a = m["audio"]
     f = ["-DGP5_API1", f'-DGP5_FW_ID="{m["id"]}"', f'-DGP5_SAMPLE_RATE={a["sample_rate"]}u', f'-DGP5_CTL_MHZ={m["control"]["mhz"]}u']
+    block = a.get("block", 64)                       # bench builds (1.2): USB audio's words follow the block, no tuner
+    if block != 64:
+        f.append(f"-DGP5_BLOCK={block}u")
     if a["link"]:
         f.append("-DGP5_AUDIO_LINK")
         if a.get("link_early"):
             f.append("-DGP5_LINK_EARLY")
+            if a.get("link_pipelined"):              # 1.2: the answer goes out in the next exchange, one block later
+                f.append("-DGP5_LINK_PIPELINED")
         f.append(f'-DGP5_LINK_WORDS={a.get("link_words", 128)}u')
     u = m.get("usb_audio", False)
     if u:
         w = a.get("link_words", 128) if a["link"] else 0
         play_at = min(w, USB_FW_MAX)                  # after the firmware's words; never past 200 (264 - 64)
-        f += ["-DGP5_USB_AUDIO", f"-DGP5_LINK_TOTAL={max(w, play_at + USB_WORDS)}u", f"-DGP5_USB_PLAY_AT={play_at}u"]
+        f += ["-DGP5_USB_AUDIO", f"-DGP5_LINK_TOTAL={max(w, play_at + block)}u", f"-DGP5_USB_PLAY_AT={play_at}u"]
         f.append(f"-DGP5_USB_REC_AT={w}u" if u["record_from"] == "dsp" else "-DGP5_USB_RECORD_CONTROL")
     # The tuner (1.1, gp5_tuner.c) takes the link's first 32 words while it is shown: there when the link has them
     total = (max(a.get("link_words", 128) if a["link"] else 0, min(a.get("link_words", 128) if a["link"] else 0, USB_FW_MAX) + USB_WORDS)
              if u else (a.get("link_words", 128) if a["link"] else 0))
-    if total >= TUNER_WORDS:
+    if total >= TUNER_WORDS and block == 64:
         f.append("-DGP5_TUNER")
     if m["presets"]:
         f.append(f'-DGP5_PRESETS={m["presets"]}u')

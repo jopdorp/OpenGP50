@@ -155,9 +155,16 @@ int gp5_store_save(uint32_t id, const void *src, unsigned len);    /* 0 = saved 
 #ifndef GP5_CTL_MHZ
 #define GP5_CTL_MHZ 288u
 #endif
-#define GP5_BLOCK 64u                     /* samples in one audio block (as on the DSP) */
+#ifndef GP5_BLOCK
+#define GP5_BLOCK 64u                     /* samples in one audio block (as on the DSP; firmware.json audio.block) */
+#endif
 void gp5_link_start(void (*on_block)(const int32_t *in, int32_t *out));
 extern volatile uint32_t gp5_link_blocks;
+#ifdef GP5_LINK_PIPELINED
+/* 1.2 bench (firmware.json audio.link_pipelined): 1 = on_block's words go out in the very next exchange (a block of lag,
+ * on_block must finish before the DSP's next exchange starts); 0 = one exchange later, as without it (two blocks) */
+extern volatile uint8_t gp5_link_now;
+#endif
 /* USB audio (OpenGP5 1.0): the pedal is a 2-in / 2-out USB audio device unless firmware.json says "usb_audio": false.
  * The computer's playback is mixed into the outputs on the DSP; it records the firmware's finished output. With
  * "usb_audio": {"record_from": "control"} (a firmware that finishes its sound here) the firmware hands that output over

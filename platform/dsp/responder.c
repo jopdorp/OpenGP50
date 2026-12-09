@@ -26,6 +26,7 @@
  *               [24] output gain, Q16 (AUDIO_LEVEL) [25] output-level commands taken [26] peak |mono| since boot
  *               [27] resident tick patch state [28] patch runs (RESIDENT_TICK_PATCH, tickpatch.h)
  *               [29] core cycles for the last audio block [30] worst block [31] late blocks (GP5_FIRMWARE)
+ *               [32] pipelined link: waits for the exchange that ran out (GP5_LINK_PIPELINED)
  *   0x20000E00..0x20005BFF variables, 0x10000000..0x1001E7FF GP5_LARGE buffers (link.ld, gp5_dsp.h)
  *   0x20006E00: tick patch context, 0x20006E80: its RAM stub; 0x20000000..0x20000DC4 holds the resident's
  *               RAM image while the patch runs (nothing else of ours lives there).

@@ -81,12 +81,23 @@ static volatile int lk_state;                       /* 0 recording, 1 counting d
 volatile uint32_t gp5_link_mid, gp5_link_ovr, gp5_link_err, gp5_link_slow;   /* re-armed mid-exchange, overruns, DMA
                                                      * errors, runs more than 1.5 blocks after the one before */
 static uint32_t lk_prev, lk_early_seen;
-#define LK_BLOCK (GP5_CTL_MHZ * 1000000u / GP5_SAMPLE_RATE * 64u)
+#ifdef GP5_LINK_PIPELINED
+volatile uint8_t gp5_link_now = 1;
+#endif
+#define LK_BLOCK (GP5_CTL_MHZ * 1000000u / GP5_SAMPLE_RATE * GP5_BLOCK)
+
+static void link_rearm(int32_t *send, lk_ev_t *ev)
+{
+    if (resync) wait_gap();
+    ev->cs_arm = (uint8_t)gp5_spis_cs_idle();
+    if (!ev->cs_arm) gp5_link_mid++;
+    gp5_spis_rearm(send, rx[cur], BYTES);
+}
 
 void gp5_link_irq(void)
 {
     unsigned k = cur;
-    lk_ev_t ev;
+    lk_ev_t ev = { 0 };
     gp5_link_t_in = __nds32__mfsr(NDS32_SR_PFMC0);
 #ifdef GP5_USB_AUDIO
     uint32_t t0 = __nds32__mfsr(NDS32_SR_PFMC0);             /* a fixed time after the DSP's block: USB audio's clock */
@@ -112,10 +123,10 @@ void gp5_link_irq(void)
      * the next exchange is armed between two of the DSP's (chip select high, ~80 us of each block): back in step at
      * once. Otherwise at once, as always (a few bytes late is fine: the sync word is looked for in the first PAD
      * bytes; waiting for the gap every time skipped whole exchanges now and then: clicks). */
-    if (resync) wait_gap();
-    ev.cs_arm = (uint8_t)gp5_spis_cs_idle();
-    if (!ev.cs_arm) gp5_link_mid++;
-    gp5_spis_rearm(tx[cur], rx[cur], BYTES);
+#ifdef GP5_LINK_PIPELINED
+    if (!gp5_link_now)
+#endif
+    link_rearm(tx[cur], &ev);
     LINES(rx[k], NDS32_CCTL_L1D_VA_INVAL);
 #ifdef GP5_USB_AUDIO
     if (1) {                                                  /* USB audio needs the words even without on_block */
@@ -147,6 +158,9 @@ void gp5_link_irq(void)
 #endif
     }
     LINES(tx[k], NDS32_CCTL_L1D_VA_WB);
+#ifdef GP5_LINK_PIPELINED
+    if (gp5_link_now) link_rearm(tx[k], &ev);                 /* what was just worked out goes in the next exchange */
+#endif
     gp5_link_blocks++;
     gp5_link_t_out = __nds32__mfsr(NDS32_SR_PFMC0);
 }

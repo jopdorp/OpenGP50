@@ -44,10 +44,10 @@ int32_t gp5_param_values[GP5_NPARAMS];
 static void audio_arm(uint32_t half) {
     for (uint32_t i = 0; i < 4; i++) {
         uint32_t d = ACH_DESC[i];
-        uint32_t mem = ABUF + 0x200u * i + 0x100u * half;
+        uint32_t mem = ABUF + 0x200u * i + 4u * GP5_BLOCK * half;
         if (i < 2) { REG(d + 0x08) = ACH_FIFO[i]; REG(d + 0x0C) = mem; }   /* inputs: FIFO -> RAM */
         else       { REG(d + 0x08) = mem; REG(d + 0x0C) = ACH_FIFO[i]; }   /* outputs: RAM -> FIFO */
-        REG(d + 0x14) = 64u;
+        REG(d + 0x14) = GP5_BLOCK;
         REG(d + 0x00) |= 1u;
     }
 }
@@ -164,7 +164,24 @@ static void spi1_init(void) {
 /* The firmware's view (gp5_dsp.h, GP5_AUDIO_LINK): during fw_process() gp5_link_in() holds the words the control
  * processor sent in the exchange started after the previous block (zeros if its sync word was not found), and
  * gp5_link_out() is free; spi1_block() starts the next exchange right after fw_process(). */
+#ifdef GP5_LINK_PIPELINED
+/* Pipelined (firmware.json audio.link_pipelined, 1.2 bench): the control processor answers a block's words in the very
+ * next exchange, so the words of the exchange that started this block are read once it has finished: the first
+ * gp5_link_in() of a block waits for it (at most a block; ST[32] counts the waits that ran out). */
+static uint8_t link_taken;
+static void spi1_take(void);
+static void link_take(void) {
+    if (link_taken) return;
+    link_taken = 1;
+    uint32_t t0 = REG(0xE0001004u);
+    while (REG(DMA0 + 0x20) & 0x3u)
+        if (REG(0xE0001004u) - t0 > 191900000u / GP5_SAMPLE_RATE * GP5_BLOCK) { ST[32]++; break; }
+    spi1_take();
+}
+__attribute__((unused)) static const int32_t *gp5_link_in(void) { link_take(); return (const int32_t *)LINK_IN; }
+#else
 __attribute__((unused)) static const int32_t *gp5_link_in(void) { return (const int32_t *)LINK_IN; }
+#endif
 #ifdef GP5_LINK_EARLY
 /* Early exchange (firmware.h: #define GP5_LINK_EARLY): one exchange takes about 105,000 cycles (38 % of a block,
  * measured 2026-11-14), so one started after a long fw_process() is still running when the next block begins and
@@ -235,14 +252,14 @@ static void usb_audio_block(int32_t *bl, int32_t *br) {
     const volatile uint32_t *play = (const volatile uint32_t *)(LINK_IN + 4u * GP5_USB_PLAY_AT);
 #ifndef GP5_USB_RECORD_CONTROL
     int32_t *rec = gp5_link_out() + GP5_USB_REC_AT;
-    for (int i = 0; i < 64; i++)
+    for (int i = 0; i < (int)GP5_BLOCK; i++)
         rec[i] = (int32_t)(((uint32_t)bl[i] >> 16) | ((uint32_t)br[i] & 0xFFFF0000u));
 #endif
     {
         int32_t g0 = usb_direct_g, d = (usb_direct_off ? 0 : 65536) - g0;
         if (g0 != 65536 || d) {
-            for (int i = 0; i < 64; i++) {
-                int32_t gi = g0 + (d * (i + 1)) / 64;
+            for (int i = 0; i < (int)GP5_BLOCK; i++) {
+                int32_t gi = g0 + (d * (i + 1)) / (int32_t)GP5_BLOCK;
                 bl[i] = (int32_t)(((int64_t)bl[i] * gi) >> 16);
                 br[i] = (int32_t)(((int64_t)br[i] * gi) >> 16);
             }
@@ -251,9 +268,9 @@ static void usb_audio_block(int32_t *bl, int32_t *br) {
     }
     int32_t p0 = usb_play_g, pd = 65536 - (int32_t)usb_play_cut - p0;
     usb_play_g = p0 + pd;
-    for (int i = 0; i < 64; i++) {
+    for (int i = 0; i < (int)GP5_BLOCK; i++) {
         uint32_t w = play[i];
-        int32_t g = p0 + ((pd * (i + 1)) >> 6);
+        int32_t g = p0 + (pd * (i + 1)) / (int32_t)GP5_BLOCK;
         int64_t l = (int64_t)bl[i] + (((int64_t)(int32_t)(w << 16) * g) >> 16);
         int64_t r = (int64_t)br[i] + (((int64_t)(int32_t)(w & 0xFFFF0000u) * g) >> 16);
         bl[i] = l > 0x7FFFFFFF ? 0x7FFFFFFF : l < -0x7FFFFFFF - 1 ? -0x7FFFFFFF - 1 : (int32_t)l;
@@ -278,7 +295,7 @@ static void tuner_fade(int32_t *bl, int32_t *br, const int32_t *dry) {
     t = tuner_hold ? 0 : 65536; d = t - tuner_g;
     if (d > 4096) d = 4096; else if (d < -4096) d = -4096;
     if (tuner_g == 65536 && !d) return;
-    for (int i = 0; i < 64; i++) {
+    for (int i = 0; i < (int)GP5_BLOCK; i++) {
         int32_t gi = tuner_g + ((d * (i + 1)) >> 6);
         int64_t dg = tuner_dry ? (int64_t)dry[i] * (65536 - gi) : 0;
         bl[i] = (int32_t)(((int64_t)bl[i] * gi + dg) >> 16);
@@ -297,7 +314,7 @@ extern uint32_t __code_ram_end[];
 #define CAP_N ((0x1001E800u - (uint32_t)(uintptr_t)__code_ram_end) / 2u)
 static uint32_t cap_src_len, cap_len, cap_pos, cap_src_pos, cap_tap, cap_shift;
 static void cap_record(const int32_t *x) {
-    for (int i = 0; i < 64 && cap_pos < cap_len; i++) {
+    for (int i = 0; i < (int)GP5_BLOCK && cap_pos < cap_len; i++) {
         int32_t s = x[i] >> (16 - cap_shift);
         CAP[cap_src_len + cap_pos++] = (int16_t)(s > 32767 ? 32767 : s < -32768 ? -32768 : s);
     }
@@ -320,13 +337,13 @@ static int audio_poll(void) {
     uint32_t fin = a_half;
     a_half = fin ^ 1u;
     audio_arm(fin ^ 1u);
-    volatile uint32_t *inL = (volatile uint32_t *)(ABUF + 0x000u + 0x100u * fin);
-    volatile uint32_t *inR = (volatile uint32_t *)(ABUF + 0x200u + 0x100u * fin);
-    volatile uint32_t *outL = (volatile uint32_t *)(ABUF + 0x400u + 0x100u * fin);
-    volatile uint32_t *outR = (volatile uint32_t *)(ABUF + 0x600u + 0x100u * fin);
+    volatile uint32_t *inL = (volatile uint32_t *)(ABUF + 0x000u + 4u * GP5_BLOCK * fin);
+    volatile uint32_t *inR = (volatile uint32_t *)(ABUF + 0x200u + 4u * GP5_BLOCK * fin);
+    volatile uint32_t *outL = (volatile uint32_t *)(ABUF + 0x400u + 4u * GP5_BLOCK * fin);
+    volatile uint32_t *outR = (volatile uint32_t *)(ABUF + 0x600u + 4u * GP5_BLOCK * fin);
 #ifdef AUDIO_TONE
     /* test tone: about 405 Hz square, +/-0x08000000 (~ -24 dBFS if 32-bit left-justified), both outs */
-    for (int i = 0; i < 64; i++) {
+    for (int i = 0; i < (int)GP5_BLOCK; i++) {
         uint32_t ph = ST[19]++ % 109u;                 /* period 109 samples: 405 Hz at 44.1 kHz */
         uint32_t v = ph < 55u ? 0x08000000u : 0xF8000000u;
         outL[i] = v; outR[i] = v;
@@ -338,9 +355,9 @@ static int audio_poll(void) {
         int32_t g = (int32_t)ST[24];
         uint32_t peak = ST[26];
 #ifdef GP5_FIRMWARE
-        int32_t blk[64], bl[64], br[64];
+        int32_t blk[GP5_BLOCK], bl[GP5_BLOCK], br[GP5_BLOCK];
         uint32_t t0 = REG(0xE0001004u);                        /* DWT cycle counter */
-        for (int i = 0; i < 64; i++) {
+        for (int i = 0; i < (int)GP5_BLOCK; i++) {
             int32_t m = GUITAR(i);
             uint32_t a = m < 0 ? (uint32_t)-m : (uint32_t)m;
             if (a > peak) peak = a;
@@ -350,11 +367,11 @@ static int audio_poll(void) {
         const int capturing = cap_pos < cap_len;
         if (capturing && cap_tap) cap_record(blk);
         if (capturing && cap_src_len)
-            for (int i = 0; i < 64; i++, cap_src_pos = cap_src_pos + 1 < cap_src_len ? cap_src_pos + 1 : 0)
+            for (int i = 0; i < (int)GP5_BLOCK; i++, cap_src_pos = cap_src_pos + 1 < cap_src_len ? cap_src_pos + 1 : 0)
                 blk[i] = (int32_t)CAP[cap_src_pos] << 16;
 #endif
         if (dsp_quiet) {                                       /* before an update: plain passthrough */
-            for (int i = 0; i < 64; i++) { bl[i] = blk[i]; br[i] = blk[i]; }
+            for (int i = 0; i < (int)GP5_BLOCK; i++) { bl[i] = blk[i]; br[i] = blk[i]; }
         } else {
 #ifdef TUNER_ON
             const int tuning = tuner_want && !tuner_g;         /* faded out: the guitar goes to the tuner */
@@ -362,19 +379,26 @@ static int audio_poll(void) {
             const int tuning = 0;
 #endif
 #ifdef AUDIO_SPI1
+#ifdef GP5_LINK_PIPELINED
+            link_taken = 0;
+#else
             spi1_take();
+#endif
 #ifdef GP5_LINK_EARLY
             if (!tuning) fw_link_early(blk, (int32_t *)LINK_OUT);
             for (uint32_t i = 0; i < LINK_T; i++) REG(RAW_TX + 4u + 4u * i) = REG(LINK_OUT + 4u * i);
             spi1_block();
 #endif
 #endif
-            if (tuning) for (int i = 0; i < 64; i++) { bl[i] = 0; br[i] = 0; }
+            if (tuning) for (int i = 0; i < (int)GP5_BLOCK; i++) { bl[i] = 0; br[i] = 0; }
             else fw_process(blk, bl, br);
 #ifdef TUNER_ON
             tuner_fade(bl, br, blk);
 #endif
 #if defined(GP5_USB_AUDIO) && defined(AUDIO_SPI1)
+#ifdef GP5_LINK_PIPELINED
+            link_take();                                       /* the computer's playback rides the same exchange */
+#endif
             usb_audio_block(bl, br);
 #endif
 #ifdef TUNER_ON
@@ -390,8 +414,8 @@ static int audio_poll(void) {
             static int32_t g_now;                              /* the level applied (0 at start: muted) */
             int32_t d = g - g_now;
             if (d > LEVEL_GLIDE) d = LEVEL_GLIDE; else if (d < -LEVEL_GLIDE) d = -LEVEL_GLIDE;
-            for (int i = 0; i < 64; i++) {
-                int32_t gi = g_now + (d * (i + 1)) / 64;
+            for (int i = 0; i < (int)GP5_BLOCK; i++) {
+                int32_t gi = g_now + (d * (i + 1)) / (int32_t)GP5_BLOCK;
                 outL[i] = (uint32_t)(int32_t)(((int64_t)bl[i] * gi) >> 16);
                 outR[i] = (uint32_t)(int32_t)(((int64_t)br[i] * gi) >> 16);
             }
@@ -405,7 +429,7 @@ static int audio_poll(void) {
         if (dt > ST[30]) ST[30] = dt;                          /* worst block since boot */
         if (REG(ADMA + 0x04) & 0xFu) ST[31]++;                 /* next block already done: too slow */
 #else
-        for (int i = 0; i < 64; i++) {
+        for (int i = 0; i < (int)GP5_BLOCK; i++) {
             int32_t m = GUITAR(i);
             uint32_t a = m < 0 ? (uint32_t)-m : (uint32_t)m;
             if (a > peak) peak = a;
@@ -416,14 +440,14 @@ static int audio_poll(void) {
         ST[26] = peak;
     }
 #else
-    for (int i = 0; i < 64; i++) { outL[i] = inL[i]; outR[i] = inR[i]; }
+    for (int i = 0; i < (int)GP5_BLOCK; i++) { outL[i] = inL[i]; outR[i] = inR[i]; }
 #endif
     ST[13]++;
 #if defined(AUDIO_SPI1) && !defined(GP5_LINK_EARLY)
     spi1_block();
 #endif
     uint32_t orv = 0;
-    for (int i = 0; i < 64; i++) orv |= inL[i] | inR[i];
+    for (int i = 0; i < (int)GP5_BLOCK; i++) orv |= inL[i] | inR[i];
     ST[14] = inL[0];
     ST[15] = inR[0];
     if (orv) ST[20]++;            /* blocks with any non-zero input sample */
