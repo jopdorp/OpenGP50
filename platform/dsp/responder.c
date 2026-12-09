@@ -109,11 +109,16 @@ __attribute__((naked, noreturn)) void reset_handler(void) {
                    "b c_start\n");
 }
 
-static uint8_t crc8(const uint8_t *p, uint32_t n) {
+/* Frames run from the 128 KB bank, CRC a nibble at a time: from flash, bit by bit, a status reply took ~60k cycles in the
+ * main loop, more than a 32-sample block leaves free, so the next block started late. */
+#define RAM_CODE __attribute__((section(".code_ram"), noinline))
+static RAM_CODE uint8_t crc8(const uint8_t *p, uint32_t n) {
+    static const uint8_t t[16] = { 0x00, 0x07, 0x0E, 0x09, 0x1C, 0x1B, 0x12, 0x15, 0x38, 0x3F, 0x36, 0x31, 0x24, 0x23, 0x2A, 0x2D };
     uint8_t c = 0;
     while (n--) {
         c ^= *p++;
-        for (int i = 0; i < 8; i++) c = (uint8_t)((c & 0x80u) ? ((uint32_t)c << 1) ^ 0x07u : ((uint32_t)c << 1));
+        c = (uint8_t)(c << 4) ^ t[c >> 4];
+        c = (uint8_t)(c << 4) ^ t[c >> 4];
     }
     return c;
 }
@@ -134,11 +139,23 @@ static void uart_pump(void) {
     }
 }
 
-static void uart_put(uint8_t b) {
+/* Received bytes into the frame buffer the main loop parses. Also called while a block waits for the audio link's wire
+ * (audio.h): a 32-sample block that waits for its exchange outlasts the 16-byte receive FIFO at 460800 baud. */
+#define RX_BUF ((uint8_t *)0x20006C00u)
+#define RX_MAX 512u
+static uint32_t rx_have;
+static void uart_service(void) {
+    uart_pump();
+    for (uint32_t n = (REG(UART_DSP + 0x0C) >> 4) & 0x1Fu; n; n--) {
+        uint8_t b = (uint8_t)REG(UART_DSP + 0x00);
+        if (rx_have < RX_MAX) RX_BUF[rx_have++] = b;
+    }
+}
+
+static RAM_CODE void uart_put(uint8_t b) {          /* sent by uart_service: a register read a byte is slow */
     while (txq_tail - txq_head >= TXQ_N) uart_pump();   /* full: wait for the line, as before */
     txq[txq_tail & (TXQ_N - 1u)] = b;
     txq_tail++;
-    uart_pump();
 }
 
 static void send_frame(const uint8_t *payload, uint32_t n);
@@ -155,7 +172,7 @@ static void gp5_log(const char *fmt, ...) {         /* gp5_dsp.h: a log line as 
     f[0] = 0x10; f[1] = 0x4F; f[2] = (uint8_t)(4 + n); f[3] = 0;
     send_frame(f, 4 + n);
 }
-static void send_frame(const uint8_t *payload, uint32_t n) {
+static RAM_CODE void send_frame(const uint8_t *payload, uint32_t n) {
     uint32_t len = n + 4u;
     uart_put(crc8(payload, n));
     uart_put((uint8_t)len);
@@ -434,9 +451,7 @@ void resp_main(void) {
     if (!codecs_ready) REG(AIF) = 0;                 /* no codec answered: the audio interface stays off */
 #endif
 #endif
-    uint8_t *const buf = (uint8_t *)0x20006C00u;
-    const uint32_t BUF_MAX = 512u;
-    uint32_t have = 0;
+    uint8_t *const buf = RX_BUF;
     for (;;) {
         ST[1]++;
 #ifdef AUDIO_PASSTHROUGH
@@ -445,25 +460,21 @@ void resp_main(void) {
 #endif
         audio_poll();
 #endif
-        uart_pump();
+        uart_service();
         if (REG(0xE000E010u) & 0x10000u) send_report();
-        uint32_t n = (REG(UART_DSP + 0x0C) >> 4) & 0x1Fu;
-        while (n--) {
-            uint8_t b = (uint8_t)REG(UART_DSP + 0x00);
-            if (have < BUF_MAX) buf[have++] = b;
-        }
-        while (have >= 4u) {
+        while (rx_have >= 4u) {
             uint32_t len = (uint32_t)buf[1] | ((uint32_t)buf[2] << 8);
-            if (len < 6u || len > BUF_MAX || buf[3] != 0x01u) {
-                for (uint32_t k = 1; k < have; k++) buf[k - 1] = buf[k];
-                have--;
+            if (len < 6u || len > RX_MAX || buf[3] != 0x01u) {
+                for (uint32_t k = 1; k < rx_have; k++) buf[k - 1] = buf[k];
+                rx_have--;
                 continue;
             }
-            if (have < len) break;
+            if (rx_have < len) break;
             if (crc8(buf + 4, len - 4u) == buf[0]) { ST[6]++; handle(buf + 4, len - 4u); }
             else ST[8]++;
-            for (uint32_t k = len; k < have; k++) buf[k - len] = buf[k];
-            have -= len;
+            for (uint32_t k = len; k < rx_have; k++) buf[k - len] = buf[k];
+            rx_have -= len;
+            break;                                   /* one frame a pass: the next block is not held up by a queue */
         }
     }
 }

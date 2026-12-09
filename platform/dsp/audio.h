@@ -185,6 +185,7 @@ static void link_take(void) {
         const volatile uint8_t *w = r + o + 4u + 4u * LINK_T;
         if (((uint32_t)w[0] | (uint32_t)w[1] << 8 | (uint32_t)w[2] << 16 | (uint32_t)w[3] << 24) == ~LINK_SYNC_N) break;
         if (REG(0xE0001004u) - t0 > 191900000u / GP5_SAMPLE_RATE * GP5_BLOCK) { ST[32]++; break; }
+        uart_service();                                             /* the command link meanwhile (responder.c) */
     }
     spi1_take();
 }
@@ -209,6 +210,7 @@ __attribute__((unused)) static const int32_t *gp5_link_head(uint32_t at, uint32_
                 return (const int32_t *)LINK_IN;
             }
         } else o = 0;
+        uart_service();
     } while (REG(0xE0001004u) - link_t0 < wait);
     return 0;
 }
