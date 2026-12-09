@@ -47,9 +47,13 @@ static __attribute__((unused)) uint32_t ST[64], link_lag;
 int32_t gp5_param_values[GP5_NPARAMS];
 #endif
 
-EXPORT unsigned sim_dsp_link_words(void) { return GP5_LINK_WORDS; }
+EXPORT unsigned sim_dsp_link_words(void) { return sizeof gp5_host_link[0] / 4u; }
 EXPORT unsigned sim_dsp_sample_rate(void) { return GP5_SAMPLE_RATE; }
-EXPORT int32_t *sim_dsp_link(int which) { return gp5_host_link[which ? 1 : 0]; }   /* 0: words in, 1: words out */
+#ifdef GP5_LINK_EARLY                                     /* 0: words in, 1: the words of this block's exchange */
+EXPORT int32_t *sim_dsp_link(int which) { return gp5_host_link[which ? 2 : 0]; }
+#else
+EXPORT int32_t *sim_dsp_link(int which) { return gp5_host_link[which ? 1 : 0]; }
+#endif
 EXPORT uint32_t sim_dsp_cycles_last(void) { return GP5_CYCLES_LAST; }
 
 EXPORT void sim_dsp_init(const uint32_t *ms)
@@ -95,7 +99,16 @@ EXPORT void sim_dsp_block(const int32_t *in, int32_t *l, int32_t *r) { fw_proces
  * fw_link_early() may put words straight into what goes out (the rest came from the last fw_process) */
 #ifdef GP5_LINK_EARLY
 static void fw_link_early(const int32_t *in, int32_t *out);
-EXPORT int sim_dsp_link_early(const int32_t *in) { if (in) fw_link_early(in, gp5_host_link[1]); return 1; }
+/* 2 when pipelined: the exchange then also carries what fw_process writes into it, and its answer comes a block later */
+EXPORT int sim_dsp_link_early(const int32_t *in)
+{
+    if (in) memcpy(gp5_host_link[2], gp5_host_link[1], sizeof gp5_host_link[2]), fw_link_early(in, gp5_host_link[2]);
+#ifdef GP5_LINK_PIPELINED
+    return 2;
+#else
+    return 1;
+#endif
+}
 #else
 EXPORT int sim_dsp_link_early(const int32_t *in) { (void)in; return 0; }
 #endif

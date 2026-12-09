@@ -185,6 +185,33 @@ static void link_take(void) {
     spi1_take();
 }
 __attribute__((unused)) static const int32_t *gp5_link_in(void) { link_take(); return (const int32_t *)LINK_IN; }
+/* Series words (1.2), for a stage on the control processor that adds one block: the firmware writes words into the
+ * exchange already on the wire while its DMA has not reached them (gp5_link_send_late), and reads the control
+ * processor's first words as soon as they are in (gp5_link_head), both timed from the exchange's start by the
+ * fastest and slowest whole exchange measured (the first LINK_TIMED after start, which the DSP waits for). */
+#define LINK_TIMED 8u
+static uint32_t link_t0, link_fast, link_slow, link_timed;
+#define LINK_HEAD_MAX 72u
+static int32_t link_head_words[LINK_HEAD_MAX];
+__attribute__((unused)) static int32_t *gp5_link_send_late(unsigned word) {
+    const uint32_t at = 4u + 4u * word;
+    if (link_timed < LINK_TIMED || at < 64u) return 0;
+    return REG(0xE0001004u) - link_t0 < (uint64_t)link_fast * (at - 64u) / LINK_N ? (int32_t *)(RAW_TX + at) : 0;
+}
+__attribute__((unused)) static const int32_t *gp5_link_head(unsigned words) {
+    const volatile uint8_t *r = (const volatile uint8_t *)RAW_RX;
+    if (words > LINK_HEAD_MAX) words = LINK_HEAD_MAX;
+    const uint32_t need = link_timed < LINK_TIMED ? 0xFFFFFFFFu : (uint32_t)((uint64_t)link_slow * (LINK_PAD + 40u + 4u * words) / LINK_N);
+    while ((REG(DMA0 + 0x20) & 0x3u) && REG(0xE0001004u) - link_t0 < need) {}
+    uint32_t o;
+    for (o = 0; o <= LINK_PAD; o++)
+        if (r[o] == (uint8_t)LINK_SYNC_N && r[o + 1] == (uint8_t)(LINK_SYNC_N >> 8) &&
+            r[o + 2] == (uint8_t)(LINK_SYNC_N >> 16) && r[o + 3] == (uint8_t)(LINK_SYNC_N >> 24)) break;
+    if (o > LINK_PAD) return 0;
+    uint8_t *d = (uint8_t *)link_head_words;
+    for (uint32_t i = 0; i < 4u * words; i++) d[i] = r[o + 4u + i];
+    return link_head_words;
+}
 #else
 __attribute__((unused)) static const int32_t *gp5_link_in(void) { return (const int32_t *)LINK_IN; }
 #endif
@@ -275,6 +302,16 @@ static void spi1_block(void) {
     REG(DMA0 + 0x120) = 0x80020091u;
     REG(DMA0 + 0x28) = 0xFFu;                             /* clear done flags (polled design) */
     ST[21]++;
+#ifdef GP5_LINK_PIPELINED
+    link_t0 = REG(0xE0001004u);
+    if (link_timed < LINK_TIMED) {
+        while ((REG(DMA0 + 0x20) & 0x3u) && REG(0xE0001004u) - link_t0 < 191900000u / GP5_SAMPLE_RATE * GP5_BLOCK) {}
+        uint32_t t = REG(0xE0001004u) - link_t0;
+        link_fast = !link_timed || t < link_fast ? t : link_fast;
+        link_slow = t > link_slow ? t : link_slow;
+        link_timed++;
+    }
+#endif
 #ifdef GP5_SPI_SWEEP
     if (spi_i < SPI_N && spi_n > GP5_SAMPLE_RATE / GP5_BLOCK / 2u && !(spi_n & 31u)) {
         uint32_t t0 = REG(0xE0001004u), dt = 0;

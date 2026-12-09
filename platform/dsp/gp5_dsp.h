@@ -110,9 +110,15 @@ static int32_t *gp5_link_out(void);
 #else                                                             /* tools/run_effect.py, on the computer */
 static __attribute__((unused)) uint32_t GP5_CYCLES_LAST, GP5_CYCLES_WORST, GP5_LATE_BLOCKS;
 #define GP5_CYCLE_COUNT() 0u                                       /* (no cycles counted on the computer) */
-static int32_t gp5_host_link[2][GP5_LINK_WORDS];                  /* no control processor here: words in stay 0 */
+#ifdef GP5_LINK_TOTAL                                              /* USB audio's words ride the link too */
+static int32_t gp5_host_link[3][GP5_LINK_TOTAL];
+#else
+static int32_t gp5_host_link[3][GP5_LINK_WORDS];                  /* in, out, and the exchange on the wire (early) */
+#endif
 static __attribute__((unused)) const int32_t *gp5_link_in(void) { return gp5_host_link[0]; }
 static __attribute__((unused)) int32_t *gp5_link_out(void) { return gp5_host_link[1]; }
+static __attribute__((unused)) int32_t *gp5_link_send_late(unsigned word) { return gp5_host_link[2] + word; }   /* never late here */
+static __attribute__((unused)) const int32_t *gp5_link_head(unsigned words) { (void)words; return gp5_host_link[0]; }
 #undef GP5_LARGE
 #define GP5_LARGE
 #undef GP5_COLD

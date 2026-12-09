@@ -377,9 +377,12 @@ void sim_block(const int32_t *in, int32_t *out)
     if (tuning && dsp_ctl_tuner == 2u) for (unsigned i = 0; i < BLOCK; i++) l[i] = r[i] = in[i];   /* the dry guitar */
     else if (tuning) { memset(l, 0, sizeof l); memset(r, 0, sizeof r); }
     else {
-        if (link_cb) memcpy(dsp_link(0), blocks >= LINK_DELAY ? delay[(blocks - LINK_DELAY) % (LINK_DELAY + 1u)] : zero, words * 4u);
-        if (link_cb && early) { dsp_link_early(in); exchange(words, blocks, ctl_in, ctl_out, delay); }
+        const unsigned lag = early == 2 ? 1u : LINK_DELAY;     /* pipelined: answered in the next exchange */
+        if (link_cb) memcpy(dsp_link(0), blocks >= lag ? delay[(blocks - lag) % (LINK_DELAY + 1u)] : zero, words * 4u);
+        if (link_cb && early) dsp_link_early(in);
+        if (link_cb && early == 1) exchange(words, blocks, ctl_in, ctl_out, delay);
         dsp_block(in, l, r);
+        if (link_cb && early == 2) exchange(words, blocks, ctl_in, ctl_out, delay);   /* with what fw_process put on the wire */
     }
 
     /* The pedal glides its output level by at most 4096 Q16 units per block. */
