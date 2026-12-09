@@ -262,12 +262,26 @@ static void spi1_quiet(void) {
 #define SW_RUN     512u
 #define SW_CUT     64u
 #define SW_WAIT    4096u
-static const struct { uint16_t r10, len; } sw_c[] = {
-    { GP5_SPI1_CLOCK, 0 }, { 0x3E9, 0 }, { 0x3E9, 416 }, { 0x3E9, 208 }, { 0x3E9, 104 }, { 0x3E9, 52 },
-    { 0x3E8, 0 }, { 0x3E8, 416 }, { 0x3E8, 208 }, { 0x3E8, 104 }, { 0x3E8, 52 }, { 0x3E8, 24 } };
+#define SW_RX_CFG 0x800200C1u
+#define SW_RX_104 0x14D7u
+/* r10: SPI-1 +0x10, len: piece length, sb: the control processor's action (spi_sweep.h), rx_xor: bits flipped in the
+ * receive channel's +0x100, rx104_0: its +0x104 = 0, s0c: bits set in SPI-1 +0x0C */
+static const struct { uint16_t r10, len; uint8_t sb, rx104_0; uint32_t rx_xor; uint16_t s0c; } sw_c[] = {
+    { GP5_SPI1_CLOCK, 0, 0, 0, 0, 0 },                    /* stock first */
+    { 0x3E9, 0, 0, 0, 0, 0 },                             /* divider 1: the stall, for the registers */
+    { 0x3E9, 0, SW_CTL_PADS, 0, 0, 0 }, { 0x3E9, 0, SW_CTL_CIRC, 0, 0, 0 }, { 0x3E9, 0, SW_CTL_BOTH, 0, 0, 0 },
+    { 0x3E9, 0, 0, 1, 0, 0 },
+    { 0x3E9, 0, 0, 0, 1u << 1, 0 }, { 0x3E9, 0, 0, 0, 1u << 2, 0 }, { 0x3E9, 0, 0, 0, 1u << 3, 0 },
+    { 0x3E9, 0, 0, 0, 1u << 5, 0 }, { 0x3E9, 0, 0, 0, 1u << 8, 0 }, { 0x3E9, 0, 0, 0, 1u << 12, 0 },
+    { 0x3E9, 0, 0, 0, 1u << 16, 0 }, { 0x3E9, 0, 0, 0, 1u << 20, 0 },
+    { 0x3E9, 0, 0, 0, 0, 1u << 0 }, { 0x3E9, 0, 0, 0, 0, 1u << 1 }, { 0x3E9, 0, 0, 0, 0, 1u << 2 },
+    { 0x3E9, 0, 0, 0, 0, 1u << 3 },
+    { 0x3E8, 0, 0, 0, 0, 0 },                             /* divider 0 */
+    { GP5_SPI1_CLOCK, 0, 0, 0, 0, 0 } };                  /* stock last */
 _Static_assert(sizeof sw_c / sizeof sw_c[0] == SW_N, "SW_N");
 static uint32_t sw_res[SW_WORDS] __attribute__((section(".large")));
 static uint32_t sw_i, sw_n, sw_ok, sw_wait, sw_busy, sw_lag, sw_tries, sw_skip, sw_at, sw_len = LINK_N;
+static uint32_t sw_rxcfg = SW_RX_CFG, sw_rx104 = SW_RX_104, sw_0c;
 static uint8_t sw_on, sw_phase, spi_quiet;                /* spi_quiet: fw_process() pauses */
 static uint32_t sw_piece(void) { return sw_phase == 2u && sw_c[sw_i].len ? sw_c[sw_i].len : link_n; }
 /* +0x04 from what it reads back, as image 40's clock sweep did: bit 4 off, the clock, on */
@@ -277,18 +291,42 @@ static void sw_set(uint32_t r10) {
     REG(SPI1 + 0x10) = r10;
     REG(SPI1 + 0x04) = c;
 }
+static void sw_snap(uint32_t at, uint32_t base, uint32_t skip, uint32_t n) {   /* words skip..n-1 from base */
+    for (uint32_t i = skip; i < n; i++) sw_res[SW_SNAP + at + i] = REG(base + 4u * i);
+}
+/* a stalled piece (every register the DSP has for it; the first of all candidates also in full): the receive buffer
+ * says whether the receive channel counted bytes that never came (full of non-fill bytes past the stall) or stopped */
+static void sw_stall(volatile uint32_t *rec, const volatile uint8_t *rx, uint32_t left) {
+    const volatile uint8_t *p = rx + sw_at;
+    uint32_t nf = 0, lead = 0, dup = 0, d = sw_len > left ? sw_len - left : 0;
+    for (uint32_t i = 0; i < sw_len; i++) {
+        nf += p[i] != SW_FILL;
+        if (lead == i && p[i] != SW_FILL) lead++;
+        dup += i && p[i] == p[i - 1];
+    }
+    if (!sw_res[SW_SNAP + 3]) {
+        sw_res[SW_SNAP + 3] = sw_i + 1u;
+        sw_snap(16u, SPI1, 0, 12u); sw_snap(28u, DMA0, 0, 12u); sw_snap(40u, DMA0 + 0x100u, 0, 16u);
+        sw_snap(56u, DMA0 + 0x220u, 0, 4u);
+        sw_res[SW_SNAP + 60] = nf; sw_res[SW_SNAP + 61] = lead; sw_res[SW_SNAP + 62] = dup; sw_res[SW_SNAP + 65] = d;
+        sw_res[SW_SNAP + 66] = sw_len | sw_at << 16;
+        for (uint32_t i = 0; i < 4; i++) {
+            sw_res[SW_SNAP + 63] |= (uint32_t)(d + i >= 4 && d + i - 4 < sw_len ? p[d + i - 4] : 0) << 8 * i;
+            sw_res[SW_SNAP + 64] |= (uint32_t)(d + i < sw_len ? p[d + i] : 0) << 8 * i;
+        }
+    }
+    rec[4] = left; rec[5] = REG(DMA0 + 0x114); rec[6] = REG(DMA0 + 0x134); rec[7] = REG(DMA0 + 0x100);
+    rec[8] = REG(DMA0 + 0x120); rec[9] = REG(SPI1 + 0x14); rec[10] = nf | lead << 16;
+    rec[11] = (REG(SPI1) & 0xFFFFu) | (REG(DMA0 + 0x20) & 0xFFFFu) << 16;
+}
 static void sw_restart(void) {
-    static const uint32_t a[] = { SPI1, SPI1 + 0x04, SPI1 + 0x08, SPI1 + 0x0C, SPI1 + 0x14, DMA0, DMA0 + 0x04,
-                                  DMA0 + 0x20, DMA0 + 0x100, DMA0 + 0x110, DMA0 + 0x114, DMA0 + 0x120, DMA0 + 0x130,
-                                  DMA0 + 0x134 };
-    if (sw_phase == 2u && !sw_res[SW_SNAP + 4])           /* a candidate's first stall, as the registers read */
-        for (uint32_t i = 0; i < sizeof a / sizeof a[0]; i++) sw_res[SW_SNAP + 3 + i] = REG(a[i]);
     spi1_init();
     sw_res[3]++;
     if (++sw_tries > 4u) { sw_i = SW_N; sw_res[0] = 0xFEu; spi_quiet = 8; }
 }
 static void sw_end(void) {                                /* this candidate is over: back to stock */
     sw_set(GP5_SPI1_CLOCK);
+    sw_rxcfg = SW_RX_CFG; sw_rx104 = SW_RX_104; REG(SPI1 + 0x0C) = sw_0c;
     sw_phase = 0; sw_n = sw_ok = sw_wait = sw_tries = 0;
     if (++sw_i == SW_N) { sw_res[0] = 0xFFu; spi_quiet = 8; }
 }
@@ -308,12 +346,15 @@ static int sw_step(uint32_t busy) {
         for (uint32_t i = 0; i < SW_WORDS; i++) sw_res[i] = 0;
         sw_res[1] = SW_N | SW_REC << 8 | LINK_T << 16;
         sw_res[SW_SNAP] = REG(SPI1 + 0x04); sw_res[SW_SNAP + 1] = REG(SPI1 + 0x10);
+        sw_snap(4u, SPI1, 1u, 12u);                       /* stock at rest, without the data register (it would pop) */
+        sw_0c = REG(SPI1 + 0x0C);
         sw_on = spi_quiet = 1; sw_n = 0;
     } else if (busy || REG(SPI1 + 0x08)) {
         if (++sw_busy < 8u) return 0;
         if (sw_phase == 2u) {                             /* what had come in, and where it stopped */
-            rec[1] |= 1u << 31 | (REG(SPI1 + 0x08) / 8u > 127u ? 127u : REG(SPI1 + 0x08) / 8u) << 24;
+            rec[1] |= 1u << 31;
             if (!sw_skip) sw_frame(rec, rx, link_n, sw_lag, LINK_SYNC_N, SW_PAT_N, sw_word(1, SW_PAT_N), LINK_T);
+            sw_stall(rec, rx, REG(SPI1 + 0x08));
         }
         sw_restart();
         if (sw_phase == 2u) sw_end();
@@ -332,8 +373,11 @@ static int sw_step(uint32_t busy) {
         if (ok) sw_lag = o; else sw_res[2]++;
         sw_ok = ok ? sw_ok + 1u : 0u;
         if (sw_phase == 1u) {
-            rec[0] = REG(SPI1 + 0x04) | (uint32_t)sw_c[sw_i].len << 20; rec[1] = sw_c[sw_i].r10;
+            rec[0] = REG(SPI1 + 0x04) | (uint32_t)sw_c[sw_i].len << 20;
+            rec[1] = sw_c[sw_i].r10 | (uint32_t)sw_c[sw_i].sb << 16;
             sw_set(sw_c[sw_i].r10);
+            sw_rxcfg = SW_RX_CFG ^ sw_c[sw_i].rx_xor; sw_rx104 = sw_c[sw_i].rx104_0 ? 0u : SW_RX_104;
+            if (sw_c[sw_i].s0c) REG(SPI1 + 0x0C) = sw_0c | sw_c[sw_i].s0c;
             if (!sw_i) sw_res[SW_SNAP + 2] = REG(SPI1 + 0x10);
             sw_phase = 2; sw_skip = 2;
         } else if (sw_ok >= SW_SETTLE) sw_phase = 1;
@@ -345,7 +389,7 @@ static int sw_step(uint32_t busy) {
     sw_at = 0; sw_len = sw_i < SW_N ? sw_piece() : link_n;
     if (sw_i >= SW_N) tx[1] = SW_HDR(0, 0, 0);            /* settling: the control processor counts nothing more */
     else {
-        tx[0] = SW_PAT_D; tx[1] = SW_HDR(sw_i, sw_phase, 0);
+        tx[0] = SW_PAT_D; tx[1] = SW_HDR(sw_i, sw_phase, sw_phase ? sw_c[sw_i].sb : 0);
         for (uint32_t i = 2; i < LINK_T; i++) tx[i] = sw_word(i, SW_PAT_D);
         for (uint32_t i = 0; i < link_n; i += 4) REG(RAW_RX + i) = SW_FILL * 0x01010101u;
     }
@@ -373,7 +417,8 @@ static void spi1_block(void) {
     REG(SPI1 + 0x08) = SW_LEN;
     REG(DMA0 + 0x114) = SW_LEN;
     REG(DMA0 + 0x108) = SPI1;   REG(DMA0 + 0x10C) = RAW_RX + SW_AT;
-    REG(DMA0 + 0x100) = 0x800200C1u;
+    REG(DMA0 + 0x104) = sw_rx104;
+    REG(DMA0 + 0x100) = sw_rxcfg;
     REG(DMA0 + 0x134) = SW_LEN;
     REG(DMA0 + 0x128) = RAW_TX + SW_AT; REG(DMA0 + 0x12C) = SPI1;
     REG(DMA0 + 0x120) = 0x80020091u;

@@ -94,8 +94,20 @@ volatile uint8_t gp5_link_now = 1;
 #endif
 #define LK_BLOCK (GP5_CTL_MHZ * 1000000u / GP5_SAMPLE_RATE * GP5_BLOCK)
 
+#ifdef GP5_SPI_SWEEP
+static unsigned circ_on, circ_revert, circ_snap;     /* the slave DMA in circular mode (a sweep candidate) */
+#define CIRC circ_on
+#define LINK_READY() (circ_on ? gp5_spis_circ_ready(BYTES) : gp5_spis_done())
+#else
+#define CIRC 0
+#define LINK_READY() gp5_spis_done()
+#endif
+
 static void link_rearm(int32_t *send, lk_ev_t *ev)
 {
+#ifdef GP5_SPI_SWEEP
+    if (circ_on) { ev->cs_arm = (uint8_t)gp5_spis_cs_idle(); gp5_spis_circ_put(send, BYTES); return; }
+#endif
     if (resync) wait_gap();
     ev->cs_arm = (uint8_t)gp5_spis_cs_idle();
     if (!ev->cs_arm) gp5_link_mid++;
@@ -115,12 +127,41 @@ static void link_rearm(int32_t *send, lk_ev_t *ev)
 #include "spi_sweep.h"
 #define SW_SLAVE_MS 3500u                           /* a candidate's SW_RUN exchanges, and some */
 volatile uint32_t gp5_sw_ctl[SW_WORDS];
-static uint32_t sw_on, sw_hdr, sw_lag, sw_bit, sw_base, sw_t;
-static void sw_slave(uint32_t b)                   /* the slave bit + 1 to flip, 0 for none */
+static uint32_t sw_on, sw_hdr, sw_lag, sw_bit, sw_base, sw_t, sw_pads_on, sw_pads[2];
+static void sw_ctl_regs(uint32_t at)               /* both DMA channels' registers, as read */
 {
-    if (b == sw_bit) return;
-    if (!sw_bit) sw_base = gp5_spis_ctrl();
-    gp5_spis_ctrl_set(b ? sw_base ^ 1u << (b - 1u) : sw_base);
+    uint32_t i;
+    for (i = 0; i < 8u; i++) {
+        gp5_sw_ctl[SW_SNAP + at + i] = gp5_spis_ch_reg(0, 4u * i);
+        gp5_sw_ctl[SW_SNAP + at + 8u + i] = gp5_spis_ch_reg(1, 4u * i);
+    }
+}
+static void sw_ctl_on(uint32_t b)                  /* an action of this side (SW_CTL_*) */
+{
+    if (b != SW_CTL_CIRC) {
+        gp5_spis_pads(1, sw_pads); sw_pads_on = 1;
+        gp5_sw_ctl[SW_SNAP] = sw_pads[0]; gp5_sw_ctl[SW_SNAP + 1] = sw_pads[1];
+    }
+    if (b != SW_CTL_PADS) {
+        gp5_spis_circ_start(tx[cur], BYTES);
+        sw_ctl_regs(20u);
+        circ_on = circ_snap = 1;
+    }
+}
+static void sw_ctl_off(void)
+{
+    if (sw_pads_on) gp5_spis_pads(0, sw_pads);
+    sw_pads_on = 0;
+    if (circ_on) circ_revert = 1;                   /* block mode again from the main loop (gp5_link_check) */
+}
+static void sw_slave(uint32_t b)                   /* the slave bit + 1 to flip, 0 for none, or an action */
+{
+    const uint32_t was = sw_bit;
+    if (b == was) return;
+    if (was >= 0x80u) sw_ctl_off();
+    else if (!was) sw_base = gp5_spis_ctrl();
+    if (b >= 0x80u) sw_ctl_on(b);
+    else if (was < 0x80u) gp5_spis_ctrl_set(b ? sw_base ^ 1u << (b - 1u) : sw_base);
     sw_bit = b; sw_t = gp5_ms();
 }
 static int link_sweep(int32_t *raw_words, uint32_t *out)  /* 1 while the sweep runs */
@@ -160,7 +201,7 @@ void gp5_link_irq(void)
 #ifdef GP5_USB_AUDIO
     uint32_t t0 = __nds32__mfsr(NDS32_SR_PFMC0);             /* a fixed time after the DSP's block: USB audio's clock */
 #endif
-    if (!gp5_spis_done()) {                                   /* receive done before send: comes again */
+    if (!LINK_READY()) {                                      /* receive done before send: comes again */
         gp5_link_early++;
         /* never finishing would keep this interrupt firing and starve everything else (USB too): give up */
         if (++waiting > 100000u) { gp5_irq_disable(GP5_IRQ_SPIS_DMA); gp5_link_failed = 1; }
@@ -172,6 +213,12 @@ void gp5_link_irq(void)
     ev.spis = gp5_spis_flags(); ev.rxs = gp5_spis_ch_status(0); ev.txs = gp5_spis_ch_status(1);
     ev.cs_in = (uint8_t)gp5_spis_cs_idle();
     ev.early = (uint8_t)(gp5_link_early - lk_early_seen); lk_early_seen = gp5_link_early;
+#ifdef GP5_SPI_SWEEP
+    if (circ_on) {
+        gp5_spis_circ_take(rx[k], BYTES);
+        if (circ_snap) { circ_snap = 0; sw_ctl_regs(4u); gp5_sw_ctl[SW_SNAP + 2] = ev.spis; gp5_sw_ctl[SW_SNAP + 3] = gp5_spis_ctrl(); }
+    }
+#endif
     if (ev.spis & 8u) gp5_link_ovr++;
     if ((ev.rxs | ev.txs) & 0x400u) gp5_link_err++;
     if (gp5_link_blocks > 10u && ev.dt > LK_BLOCK + LK_BLOCK / 2u) gp5_link_slow++;
@@ -185,7 +232,7 @@ void gp5_link_irq(void)
     if (!gp5_link_now)
 #endif
     link_rearm(tx[cur], &ev);
-    LINES(rx[k], NDS32_CCTL_L1D_VA_INVAL);
+    if (!CIRC) LINES(rx[k], NDS32_CCTL_L1D_VA_INVAL);
 #ifdef GP5_USB_AUDIO
     if (1) {                                                  /* USB audio needs the words even without on_block */
 #else
@@ -194,6 +241,9 @@ void gp5_link_irq(void)
         const int32_t *in = find_words(rx[k]);
         unsigned i;
         resync = !in;
+#ifdef GP5_SPI_SWEEP
+        if (CIRC && resync) circ_revert = 1;              /* a cut exchange left the stream out of step: chip select realigns the block mode */
+#endif
         if (!in) { for (i = 0; i < LINK_T; i++) in_copy[i] = 0; in = in_copy; gp5_link_lost++; }
         ev.sync = (uint8_t)!resync;
 #ifdef GP5_USB_ON_DEMAND
@@ -239,6 +289,9 @@ static void link_arm(void)                         /* (re)start the exchanges fr
 {
     unsigned i;
     gp5_irq_disable(GP5_IRQ_SPIS_DMA);
+#ifdef GP5_SPI_SWEEP
+    circ_on = 0;
+#endif
     for (i = 0; i < BUFW; i++) { rx[0][i] = rx[1][i] = 0; tx[0][i] = tx[1][i] = 0; }
     tx[0][0] = tx[1][0] = (int32_t)SYNC_N;
     LINES(rx[0], NDS32_CCTL_L1D_VA_WBINVAL); LINES(rx[1], NDS32_CCTL_L1D_VA_WBINVAL);
@@ -279,6 +332,7 @@ void gp5_link_check(void)
     uint32_t now = gp5_ms(), b = gp5_link_blocks;
     if (!started) return;
 #ifdef GP5_SPI_SWEEP
+    if (circ_revert) { circ_revert = 0; link_arm(); }
     if (sw_bit && now - sw_t > SW_SLAVE_MS) {       /* the DSP's settling header never came through */
         const int g = GIE_STATE_GET();
         GIE_DISABLE(); sw_slave(0); gp5_sw_ctl[3]++;

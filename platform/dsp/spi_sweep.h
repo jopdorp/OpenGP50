@@ -7,6 +7,9 @@
  *   SPI-1 +0x08 / 8 when it stalled << 24 | stalled << 31
  *   [2] good frames | bad frames << 16  [3] first bad word (0 = sync) | sync seen at (0xFF none) << 16 |
  *   frames with nothing received << 24  [4..11] the first bad frame XOR what was expected, from its first bad word.
+ * A DSP record that stalled has instead of [4..11]: SPI-1 +08 (bytes left), DMA0 +114 (receive channel's count left),
+ * +134 (send channel's), +100, +120, SPI-1 +14, [10] receive buffer bytes not SW_FILL | the leading ones << 16 (of the
+ * piece), [11] SPI-1 +00 | DMA0 +20 << 16.
  * The XOR tells a bit shift (sampling phase) from zeros or repeats (a slave that ran dry) and byte shifts (overrun).
  * Results: SW_WORDS words, 4 of state, the records, then SW_SNAP registers the DSP read (audio.h). */
 #ifndef GP5_SPI_SWEEP_H
@@ -15,10 +18,17 @@
 
 #define SW_PAT_D   0x5EED5A17u                     /* the DSP's marker */
 #define SW_PAT_N   0x5EED5A71u                     /* the control processor's */
-#define SW_N       12u
+#define SW_N       20u
 #define SW_REC     12u
 #define SW_SNAP    (4u + SW_N * SW_REC)
-#define SW_WORDS   (SW_SNAP + 20u)
+#define SW_SNAPN   68u                             /* the snapshot words after the records, see audio.h */
+#define SW_WORDS   (SW_SNAP + SW_SNAPN)
+/* a candidate's slave field (SW_HDR, below) from 0x80 on is an action of the control processor, not a control bit:
+ * pads A20-A23 at the stronger drive with their input enables on, the slave DMA in circular mode with the transmit
+ * FIFO filled before chip select, both */
+#define SW_CTL_PADS  0x81u
+#define SW_CTL_CIRC  0x82u
+#define SW_CTL_BOTH  0x83u
 #define SW_FILL    0xEEu                           /* receive buffers before each exchange */
 /* the DSP's header: candidate, phase (0 settling on stock, 1 the next exchange runs the candidate, 2 running it), the
  * slave bit + 1 the candidate flips (0 none) */

@@ -19,4 +19,14 @@ uint32_t gp5_spis_ch_status(int tx);
 /* (1.2 bench, the link sweep) the slave control register without its DMA request bits; set it, keeping them */
 uint32_t gp5_spis_ctrl(void);
 void gp5_spis_ctrl_set(uint32_t v);
+/* pads A20..A23 at the stronger drive with their input enables on (1), or as they were (0); drive and enable
+ * registers after, as read, in v[0..1] */
+void gp5_spis_pads(int on, uint32_t *v);
+/* both DMA channels in circular mode (receive threshold = one exchange of n bytes, interrupt on it), the transmit FIFO
+ * holding tx before the next chip select; gp5_spis_init() takes it back to block mode */
+void gp5_spis_circ_start(const void *tx, uint32_t n);
+int  gp5_spis_circ_ready(uint32_t n);                        /* n received bytes waiting */
+void gp5_spis_circ_take(void *rx, uint32_t n);               /* them, out of the FIFO */
+void gp5_spis_circ_put(const void *tx, uint32_t n);          /* n more bytes into the transmit FIFO */
+uint32_t gp5_spis_ch_reg(int tx, uint32_t off);              /* a channel register as read */
 #endif

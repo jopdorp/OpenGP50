@@ -1,4 +1,5 @@
 #include "spis.h"
+#include <nds32_intrinsic.h>
 #include "../../board/board.h"
 /* Register behaviour observed in the instruction simulator (tools/nds32_drvtest/spis_cases.c);
  * the call sequence is the stock app's (init 0x496c8, per-block restart 0x123e0). */
@@ -107,3 +108,73 @@ uint32_t gp5_spis_flags(void) { return W(SPIS_CLR); }
 uint32_t gp5_spis_ch_status(int tx) { return W(CH(tx ? CH_TX : CH_RX) + 0x1C); }
 uint32_t gp5_spis_ctrl(void) { return W(SPIS_CTRL) & ~0x60u; }
 void gp5_spis_ctrl_set(uint32_t v) { W(SPIS_CTRL) = (W(SPIS_CTRL) & 0x60u) | (v & ~0x60u); }
+
+#ifdef GP5_SPI_SWEEP
+#define A_DS  0x40010094u                           /* port A drive bits */
+#define PADS  0x00F00000u
+void gp5_spis_pads(int on, uint32_t *v)
+{
+    static uint32_t ds, ie;
+    if (on) { ds = W(A_DS); ie = W(A_IE); W(A_DS) = ds | PADS; W(A_IE) = ie | PADS; }
+    else { W(A_DS) = (W(A_DS) & ~PADS) | (ds & PADS); W(A_IE) = (W(A_IE) & ~PADS) | (ie & PADS); }
+    v[0] = W(A_DS); v[1] = W(A_IE);
+}
+
+/* circular mode as the vendor's DMA_CircularConfig sets it up (stock 0x4e838): the channel's registers cleared, the
+ * block configuration + bit 21 (circular) + bit 22, +4 the FIFO size, +0x10 the threshold with bit 16, the FIFO
+ * and the peripheral address as in block mode. Pointers (bytes): +8 the one the DMA moves, +0xC the program's. */
+#define CIRC_N 2048u
+static uint8_t crx[CIRC_N] __attribute__((aligned(32))), ctx[CIRC_N] __attribute__((aligned(32)));
+static void circ_ch(int ch, uint32_t cfg, uint32_t thr, void *fifo, uint32_t per, int tx)
+{
+    uint32_t a;
+    for (a = 0; a < 0x20; a += 4) W(CH(ch) + a) = 0;
+    W(CH(ch) + 0x00) = cfg;
+    W(CH(ch) + 0x04) = CIRC_N;
+    W(CH(ch) + 0x10) = 0x00010000u | thr;
+    W(CH(ch) + (tx ? 0x14 : 0x18)) = (uint32_t)fifo;
+    W(CH(ch) + (tx ? 0x18 : 0x14)) = per;
+    W(CH(ch) + 0x1C) = 0x700u;
+}
+static void circ_cache(void *p, uint32_t n, int inval)
+{
+    uint32_t a;
+    for (a = (uint32_t)p; a < (uint32_t)p + n; a += 32u) {
+        if (inval) __nds32__cctlva_wbinval_one_lvl(NDS32_CCTL_L1D_VA_INVAL, (void *)a);
+        else __nds32__cctlva_wbinval_one_lvl(NDS32_CCTL_L1D_VA_WB, (void *)a);
+    }
+    __nds32__dsb();
+}
+void gp5_spis_circ_start(const void *tx, uint32_t n)
+{
+    W(DMA_EN) &= ~((1u << CH_RX) | (1u << CH_TX));
+    circ_ch(CH_RX, 0x00004000u | 1u << 21 | 1u << 22 | 1u << 19, n, crx, SPIS_RXD, 0);
+    circ_ch(CH_TX, 0x00001021u | 1u << 21 | 1u << 22, 0, ctx, SPIS_TXD, 1);
+    W(SPIS_CLR) |= 0xFu;
+    gp5_spis_circ_put(tx, n);
+    W(DMA_EN) |= (1u << CH_RX) | (1u << CH_TX);
+    W(SPIS_CTRL) |= 0x60u;
+}
+int gp5_spis_circ_ready(uint32_t n)
+{
+    return (CIRC_N + W(CH(CH_RX) + 0x08) - W(CH(CH_RX) + 0x0C)) % CIRC_N >= n;
+}
+void gp5_spis_circ_take(void *rx, uint32_t n)
+{
+    uint32_t rp = W(CH(CH_RX) + 0x0C), i;
+    uint8_t *d = rx;
+    circ_cache(crx, CIRC_N, 1);
+    for (i = 0; i < n; i++) { d[i] = crx[rp]; rp = (rp + 1u) % CIRC_N; }
+    W(CH(CH_RX) + 0x0C) = rp;
+    W(CH(CH_RX) + 0x1C) = 0x700u;
+}
+void gp5_spis_circ_put(const void *tx, uint32_t n)
+{
+    uint32_t wp = W(CH(CH_TX) + 0x0C), i;
+    const uint8_t *s = tx;
+    for (i = 0; i < n; i++) { ctx[wp] = s[i]; wp = (wp + 1u) % CIRC_N; }
+    circ_cache(ctx, CIRC_N, 0);
+    W(CH(CH_TX) + 0x0C) = wp;
+}
+uint32_t gp5_spis_ch_reg(int tx, uint32_t off) { return W(CH(tx ? CH_TX : CH_RX) + off); }
+#endif
