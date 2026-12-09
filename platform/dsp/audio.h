@@ -143,6 +143,9 @@ static uint32_t link_buf[2u * LINK_NW + 2u * LINK_T] __attribute__((section(".la
 #endif
 #define SPI_RX      LINK_IN
 static uint32_t link_lag = 0xFFFFFFFFu;  /* bytes before the sync word in the last exchange (0xFFFFFFFF = none) */
+#ifndef GP5_SPI1_CLOCK
+#define GP5_SPI1_CLOCK 0x3EAu            /* SPI-1 +0x10 as stock sets it: about 8 MHz (191 DSP cycles a byte) */
+#endif
 static void spi1_init(void) {
     for (uint32_t a = RAW_RX; a < RAW_TX + LINK_N; a += 4) REG(a) = 0;
     REG(RAW_TX) = LINK_SYNC_D;
@@ -157,9 +160,12 @@ static void spi1_init(void) {
     REG(DMA0 + 0x28) = 0xFFu;
     REG(DMA0 + 0x24) = 1u;
     REG(SPI1 + 0x04) = 0x000CC110u;
-    REG(SPI1 + 0x10) = 0x000003EAu;
+    REG(SPI1 + 0x10) = GP5_SPI1_CLOCK;
     REG(SPI1 + 0x08) = LINK_N;
     REG(SPI1 + 0x04) = 0x000CC110u;
+#ifdef GP5_SPI_SWEEP
+    for (uint32_t i = 46; i < 62; i++) ST[i] = 0;
+#endif
 }
 /* The firmware's view (gp5_dsp.h, GP5_AUDIO_LINK): during fw_process() gp5_link_in() holds the words the control
  * processor sent in the exchange started after the previous block (zeros if its sync word was not found), and
@@ -219,10 +225,46 @@ static void spi1_quiet(void) {
     REG(DMA0 + 0x28) = 0xFFu;
     REG(SPI1 + 0x04) = 0x00021000u;
 }
+#ifdef GP5_SPI_SWEEP
+/* SPI-1 clock sweep (1.2 bench, firmware.json audio.spi_sweep): the stock +0x10 value's field is not documented, so
+ * each candidate below runs for 2 s (after 0.5 s back on stock to let both sides find each other again) and is
+ * scored by the exchanges without the control processor's sync word and by the wire time, timed every 32nd exchange
+ * by waiting for it. A candidate with more than 50 misses is cut short. Then the fastest one with no misses stays.
+ * Results (command 0x7F0F): one word per candidate, value | misses (to 255) << 12 | wire cycles / 64 << 20;
+ * then the chosen value and the state (candidate index, 0xFF done). */
+static const uint16_t spi_try[] = { 0x3EA, 0x3E9, 0x3E8, 0x3E6, 0x3E4, 0x3E2, 0x3E0, 0x2EA, 0x1EA, 0x0EA, 0x3DA, 0x3CA,
+                                    0x3AA, 0x36A };
+#define SPI_N   (sizeof spi_try / sizeof spi_try[0])
+#define SPI_RES ((volatile uint32_t *)&ST[46])            /* ST[46..59], then the chosen value and the state */
+static uint32_t spi_i, spi_n, spi_miss0, spi_wire;
+static void spi_sweep(void) {
+    const uint32_t per_s = GP5_SAMPLE_RATE / GP5_BLOCK, settle = per_s / 2u, run = 2u * per_s;
+    if (spi_i >= SPI_N) return;
+    if (spi_n == settle) { REG(SPI1 + 0x10) = spi_try[spi_i]; spi_miss0 = ST[23]; spi_wire = 0; }
+    uint32_t miss = spi_n > settle ? ST[23] - spi_miss0 : 0;
+    if (spi_n > settle && (miss > 50u || spi_n >= settle + run)) {
+        SPI_RES[spi_i] = spi_try[spi_i] | (miss > 255u ? 255u : miss) << 12 | (spi_wire / 64u > 4095u ? 4095u : spi_wire / 64u) << 20;
+        REG(SPI1 + 0x10) = GP5_SPI1_CLOCK;
+        spi_n = 0;
+        if (++spi_i == SPI_N) {
+            uint32_t best = 0;
+            for (uint32_t i = 1; i < SPI_N; i++)
+                if (!(SPI_RES[i] >> 12 & 0xFFu) && SPI_RES[i] >> 20 && SPI_RES[i] >> 20 < SPI_RES[best] >> 20) best = i;
+            REG(SPI1 + 0x10) = SPI_RES[SPI_N] = spi_try[best];
+        }
+        SPI_RES[SPI_N + 1] = spi_i == SPI_N ? 0xFFu : spi_i;
+        return;
+    }
+    spi_n++;
+}
+#endif
 static void spi1_block(void) {
     if (dsp_quiet) return;
     REG(SPI1 + 0x04) |= 0x1000u;                          /* stock 0x5768 */
     if (REG(DMA0 + 0x20) & 0x2u) { ST[22]++; return; }    /* previous transfer still busy */
+#ifdef GP5_SPI_SWEEP
+    spi_sweep();
+#endif
     REG(SPI1 + 0x04) &= ~0x1000u;                         /* stock 0x7dfc */
     REG(SPI1 + 0x08) = LINK_N;
     REG(DMA0 + 0x114) = LINK_N;
@@ -233,6 +275,13 @@ static void spi1_block(void) {
     REG(DMA0 + 0x120) = 0x80020091u;
     REG(DMA0 + 0x28) = 0xFFu;                             /* clear done flags (polled design) */
     ST[21]++;
+#ifdef GP5_SPI_SWEEP
+    if (spi_i < SPI_N && spi_n > GP5_SAMPLE_RATE / GP5_BLOCK / 2u && !(spi_n & 31u)) {
+        uint32_t t0 = REG(0xE0001004u), dt = 0;
+        while ((REG(DMA0 + 0x20) & 0x3u) && (dt = REG(0xE0001004u) - t0) < 2u * 191900000u / GP5_SAMPLE_RATE * GP5_BLOCK) {}
+        if (dt > spi_wire) spi_wire = dt;
+    }
+#endif
 }
 #endif
 

@@ -305,6 +305,14 @@ static void handle(const uint8_t *p, uint32_t n) {
         break;
     }
 #endif
+#ifdef GP5_SPI_SWEEP
+    case 0x7F0F: {                    /* the SPI-1 clock sweep (audio.h): [cmd][len] ST[46..61] */
+        uint8_t r[4 + 64] = { 0x0F, 0x7F, 68, 0 };
+        for (uint32_t i = 0; i < 64; i++) r[4 + i] = (uint8_t)(ST[46 + i / 4] >> (8 * (i % 4)));
+        send_frame(r, sizeof r);
+        break;
+    }
+#endif
     case 0x7F04: {                    /* DSP load: [cmd][28][cycles last block][worst since boot][late blocks]
                                          [variables in use, bytes][GP5_LARGE in use, bytes] (1.0: the last two) */
         uint8_t r[24] = { 0x04, 0x7F, 24, 0 };

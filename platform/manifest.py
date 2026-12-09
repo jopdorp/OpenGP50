@@ -23,7 +23,7 @@ FIELDS = {"id": str, "name": str, "version": str, "author": str, "url": str, "li
           "usb_audio": (bool, dict)}
 REQUIRED = ("id", "name", "version")
 AUDIO = {"sample_rate": (44100, 48000), "link_words": None, "link_early": (False, True), "link": (False, True),
-         "block": (16, 32, 48, 64), "link_pipelined": (False, True)}
+         "block": (16, 32, 48, 64), "link_pipelined": (False, True), "spi_clock": None, "spi_sweep": (False, True)}
 CONTROL = {"mhz": (288, 320)}
 LINK_WORDS_MAX = 264                                     # the most measured to run reliably (48 kHz, 2026-11-16)
 USB_WORDS = 64                                           # USB audio's share of the link per direction (64 frames, stereo 16-bit)
@@ -141,6 +141,10 @@ def flags(m, folder=None):
     block = a.get("block", 64)                       # bench builds (1.2): USB audio's words follow the block, no tuner
     if block != 64:
         f.append(f"-DGP5_BLOCK={block}u")
+    if a.get("spi_clock"):                           # bench builds (1.2): SPI-1's +0x10 (stock 0x3EA)
+        f.append(f"-DGP5_SPI1_CLOCK={int(a['spi_clock'])}u")
+    if a.get("spi_sweep"):
+        f.append("-DGP5_SPI_SWEEP")
     if a["link"]:
         f.append("-DGP5_AUDIO_LINK")
         if a.get("link_early"):
