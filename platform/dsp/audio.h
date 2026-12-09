@@ -185,6 +185,29 @@ static void link_take(void) {
     spi1_take();
 }
 __attribute__((unused)) static const int32_t *gp5_link_in(void) { link_take(); return (const int32_t *)LINK_IN; }
+/* The words before word `at` of this block's exchange as soon as word `at` reads `tag`, without waiting for the rest
+ * (a series stage on the control processor puts its answer first): copied into LINK_IN, 0 when they are not in by the
+ * time the wire brings that many bytes, plus a quarter. The DMA writes the bytes in order as they arrive. */
+static uint32_t link_t0;
+__attribute__((unused)) static const int32_t *gp5_link_head(uint32_t at, uint32_t tag) {
+    const volatile uint8_t *r = (const volatile uint8_t *)RAW_RX;
+    const uint32_t wait = (LINK_PAD + 8u + 4u * at) * 240u;     /* 192 DSP cycles a byte at stock's clock, + 1/4 */
+    uint32_t o = 0;
+    do {
+        for (; o <= LINK_PAD; o++)
+            if (r[o] == (uint8_t)LINK_SYNC_N && r[o + 1] == (uint8_t)(LINK_SYNC_N >> 8) &&
+                r[o + 2] == (uint8_t)(LINK_SYNC_N >> 16) && r[o + 3] == (uint8_t)(LINK_SYNC_N >> 24)) break;
+        if (o <= LINK_PAD) {
+            const volatile uint8_t *w = r + o + 4u + 4u * at;
+            if (((uint32_t)w[0] | (uint32_t)w[1] << 8 | (uint32_t)w[2] << 16 | (uint32_t)w[3] << 24) == tag) {
+                volatile uint8_t *d = (volatile uint8_t *)LINK_IN;
+                for (uint32_t i = 0; i < 4u * at; i++) d[i] = r[o + 4u + i];
+                return (const int32_t *)LINK_IN;
+            }
+        } else o = 0;
+    } while (REG(0xE0001004u) - link_t0 < wait);
+    return 0;
+}
 #else
 __attribute__((unused)) static const int32_t *gp5_link_in(void) { return (const int32_t *)LINK_IN; }
 #endif
@@ -265,6 +288,9 @@ static void spi1_block(void) {
 #ifdef GP5_SPI_SWEEP
     spi_sweep();
 #endif
+#ifdef GP5_LINK_PIPELINED
+    for (uint32_t i = 0; i < LINK_PAD + 4u; i += 4u) REG(RAW_RX + i) = 0;   /* no stale sync word for gp5_link_head */
+#endif
     REG(SPI1 + 0x04) &= ~0x1000u;                         /* stock 0x7dfc */
     REG(SPI1 + 0x08) = LINK_N;
     REG(DMA0 + 0x114) = LINK_N;
@@ -274,6 +300,9 @@ static void spi1_block(void) {
     REG(DMA0 + 0x128) = RAW_TX; REG(DMA0 + 0x12C) = SPI1;
     REG(DMA0 + 0x120) = 0x80020091u;
     REG(DMA0 + 0x28) = 0xFFu;                             /* clear done flags (polled design) */
+#ifdef GP5_LINK_PIPELINED
+    link_t0 = REG(0xE0001004u);
+#endif
     ST[21]++;
 #ifdef GP5_SPI_SWEEP
     if (spi_i < SPI_N && spi_n > GP5_SAMPLE_RATE / GP5_BLOCK / 2u && !(spi_n & 31u)) {
