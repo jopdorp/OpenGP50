@@ -18,7 +18,7 @@
 
 #define SW_PAT_D   0x5EED5A17u                     /* the DSP's marker */
 #define SW_PAT_N   0x5EED5A71u                     /* the control processor's */
-#define SW_N       20u
+#define SW_N       7u
 #define SW_REC     12u
 #define SW_SNAP    (4u + SW_N * SW_REC)
 #define SW_SNAPN   68u                             /* the snapshot words after the records, see audio.h */

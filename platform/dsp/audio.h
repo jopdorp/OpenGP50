@@ -105,7 +105,12 @@ static uint32_t dsp_quiet;
 #ifdef AUDIO_SPI1
 /* SPI-1 <-> NDS32 block stream (stock: init 0x7c18/0x7d52, per block callback 0x572c -> 0x7da8).
  * One exchange each way per audio block via DMA0 (0x40020000) ch0 (SPI1 -> RAW_RX) and ch1 (RAW_TX -> SPI1);
- * stock used 512 B at 0x1001fc00 / 0x1001fe00 for USB audio. Ours carries the audio link (framing below). */
+ * stock used 512 B at 0x1001fc00 / 0x1001fe00 for USB audio. Ours carries the audio link (framing below).
+ * DMA0 is a Faraday FTDMAC020 (stock SPI DMA setup 0x8908, its interrupt 0xf5ca): channel +0 CSR (bit 0 on, 1/2 AHB
+ * master of destination/source, 3-4/5-6 destination/source address fixed, 7 handshake mode, 8-10/11-13 widths, 15
+ * abort, 16-18 burst 1/4/8/..), +4 CFG (0-2 interrupt masks, 3-6 source request line, 7 its handshake, 9-12 / 13 the
+ * destination's), +8 source, +0xC destination, +0x14 count; +0x08 / +0x10 clear done / error, +0x20 busy, +0x24 on,
+ * +0x28 request sync per line; +0x200 + 4 * line routes a request line (0x21 + 2n SPI-n receive, 0x20 + 2n send). */
 #define SPI1 0x4000C000u
 #define DMA0 0x40020000u
 /* Link framing. The control processor's SPI slave keeps a few bytes queued from one exchange to the next (its first
@@ -248,7 +253,7 @@ static void spi1_quiet(void) {
  * (cut at SW_CUT bad frames) after SW_SETTLE clean ones on stock and one that announces it; fw_process() and USB audio
  * pause with the outputs silent, and stock stays at the end. One piece goes out per block; a piece is done when SPI-1's
  * count (+0x08) is down to 0, and one that is not after 8 blocks, or SW_WAIT stock exchanges without SW_SETTLE clean ones
- * in a row, starts SPI-1 and its DMA channels afresh (given up after 4). SPI-1's receive FIFO carries an exchange's last
+ * in a row, starts SPI-1 and its DMA channels afresh (the candidate skipped after 4). SPI-1's receive FIFO carries an exchange's last
  * 4 bytes into the next (the link's lag of 4) and switching it off and on drops them, so the 2 frames after a switch are
  * not counted. On the pedal (image 43/44) whole exchanges stopped mid-way at divider 1 (436 bytes) and 0 (120 bytes),
  * the receive channel off and its FIFO full: the pieces tell whether short ones get through. */
@@ -263,25 +268,20 @@ static void spi1_quiet(void) {
 #define SW_CUT     64u
 #define SW_WAIT    4096u
 #define SW_RX_CFG 0x800200C1u
-#define SW_RX_104 0x14D7u
-/* r10: SPI-1 +0x10, len: piece length, sb: the control processor's action (spi_sweep.h), rx_xor: bits flipped in the
- * receive channel's +0x100, rx104_0: its +0x104 = 0, s0c: bits set in SPI-1 +0x0C */
-static const struct { uint16_t r10, len; uint8_t sb, rx104_0; uint32_t rx_xor; uint16_t s0c; } sw_c[] = {
-    { GP5_SPI1_CLOCK, 0, 0, 0, 0, 0 },                    /* stock first */
-    { 0x3E9, 0, 0, 0, 0, 0 },                             /* divider 1: the stall, for the registers */
-    { 0x3E9, 0, SW_CTL_PADS, 0, 0, 0 }, { 0x3E9, 0, SW_CTL_CIRC, 0, 0, 0 }, { 0x3E9, 0, SW_CTL_BOTH, 0, 0, 0 },
-    { 0x3E9, 0, 0, 1, 0, 0 },
-    { 0x3E9, 0, 0, 0, 1u << 1, 0 }, { 0x3E9, 0, 0, 0, 1u << 2, 0 }, { 0x3E9, 0, 0, 0, 1u << 3, 0 },
-    { 0x3E9, 0, 0, 0, 1u << 5, 0 }, { 0x3E9, 0, 0, 0, 1u << 8, 0 }, { 0x3E9, 0, 0, 0, 1u << 12, 0 },
-    { 0x3E9, 0, 0, 0, 1u << 16, 0 }, { 0x3E9, 0, 0, 0, 1u << 20, 0 },
-    { 0x3E9, 0, 0, 0, 0, 1u << 0 }, { 0x3E9, 0, 0, 0, 0, 1u << 1 }, { 0x3E9, 0, 0, 0, 0, 1u << 2 },
-    { 0x3E9, 0, 0, 0, 0, 1u << 3 },
-    { 0x3E8, 0, 0, 0, 0, 0 },                             /* divider 0 */
-    { GP5_SPI1_CLOCK, 0, 0, 0, 0, 0 } };                  /* stock last */
+/* r10: SPI-1 +0x10, len: piece length, sb: the control processor's action (spi_sweep.h), rxcfg: the receive
+ * channel's CSR (0 = stock), sync: DMA0 +0x28 (0 = stock 0xFF). The receive channel bursts 8 reads per request (as the
+ * audio channels): a request at fewer than 8 bytes in the FIFO reads stale ones, so burst 1 and 4 first. */
+static const struct { uint16_t r10, len; uint8_t sb; uint32_t rxcfg; uint16_t sync; } sw_c[] = {
+    { GP5_SPI1_CLOCK, 0, 0, 0, 0 },                       /* stock first */
+    { 0x3E9, 0, 0, 0, 0 },                                /* divider 1: the stall */
+    { 0x3E9, 0, 0, 0x800000C1u, 0 }, { 0x3E9, 0, 0, 0x800100C1u, 0 },
+    { 0x3E8, 0, 0, 0x800000C1u, 0 },                      /* divider 0, burst 1 */
+    { 0x3E9, 0, 0, 0, 0xFFFFu },                          /* request lines 8-15 synchronised too (SPI-1 has 9, 10) */
+    { GP5_SPI1_CLOCK, 0, 0, 0, 0 } };                     /* stock last */
 _Static_assert(sizeof sw_c / sizeof sw_c[0] == SW_N, "SW_N");
 static uint32_t sw_res[SW_WORDS] __attribute__((section(".large")));
 static uint32_t sw_i, sw_n, sw_ok, sw_wait, sw_busy, sw_lag, sw_tries, sw_skip, sw_at, sw_len = LINK_N;
-static uint32_t sw_rxcfg = SW_RX_CFG, sw_rx104 = SW_RX_104, sw_0c;
+static uint32_t sw_rxcfg = SW_RX_CFG, sw_sync = 0xFFu;
 static uint8_t sw_on, sw_phase, spi_quiet;                /* spi_quiet: fw_process() pauses */
 static uint32_t sw_piece(void) { return sw_phase == 2u && sw_c[sw_i].len ? sw_c[sw_i].len : link_n; }
 /* +0x04 from what it reads back, as image 40's clock sweep did: bit 4 off, the clock, on */
@@ -319,14 +319,28 @@ static void sw_stall(volatile uint32_t *rec, const volatile uint8_t *rx, uint32_
     rec[8] = REG(DMA0 + 0x120); rec[9] = REG(SPI1 + 0x14); rec[10] = nf | lead << 16;
     rec[11] = (REG(SPI1) & 0xFFFFu) | (REG(DMA0 + 0x20) & 0xFFFFu) << 16;
 }
-static void sw_restart(void) {
+/* both channels aborted (image 46's #6 stayed busy through spi1_init alone), their flags cleared, DMA0 and SPI-1 afresh */
+static void spi1_reset(void) {
+    REG(DMA0 + 0x100) = (REG(DMA0 + 0x100) & ~1u) | 0x8000u;
+    REG(DMA0 + 0x120) = (REG(DMA0 + 0x120) & ~1u) | 0x8000u;
+    for (uint32_t k = 0; k < 100000u && REG(DMA0 + 0x20) & 3u; k++) {}
+    REG(DMA0 + 0x08) = 0xFFu; REG(DMA0 + 0x10) = 0xFF00FFu;
+    REG(DMA0 + 0x24) = 0u;
     spi1_init();
+}
+static void sw_end(void);
+static void sw_restart(void) {
+    spi1_reset();
     sw_res[3]++;
-    if (++sw_tries > 4u) { sw_i = SW_N; sw_res[0] = 0xFEu; spi_quiet = 8; }
+    if (++sw_tries > 4u && sw_phase != 2u) {              /* stock never settled before it: skip it, go on */
+        sw_res[4u + SW_REC * sw_i + 1u] = sw_c[sw_i].r10 | 1u << 30;
+        sw_end();
+    }
 }
 static void sw_end(void) {                                /* this candidate is over: back to stock */
+    spi1_reset();
     sw_set(GP5_SPI1_CLOCK);
-    sw_rxcfg = SW_RX_CFG; sw_rx104 = SW_RX_104; REG(SPI1 + 0x0C) = sw_0c;
+    sw_rxcfg = SW_RX_CFG; sw_sync = 0xFFu;
     sw_phase = 0; sw_n = sw_ok = sw_wait = sw_tries = 0;
     if (++sw_i == SW_N) { sw_res[0] = 0xFFu; spi_quiet = 8; }
 }
@@ -347,7 +361,6 @@ static int sw_step(uint32_t busy) {
         sw_res[1] = SW_N | SW_REC << 8 | LINK_T << 16;
         sw_res[SW_SNAP] = REG(SPI1 + 0x04); sw_res[SW_SNAP + 1] = REG(SPI1 + 0x10);
         sw_snap(4u, SPI1, 1u, 12u);                       /* stock at rest, without the data register (it would pop) */
-        sw_0c = REG(SPI1 + 0x0C);
         sw_on = spi_quiet = 1; sw_n = 0;
     } else if (busy || REG(SPI1 + 0x08)) {
         if (++sw_busy < 8u) return 0;
@@ -376,8 +389,7 @@ static int sw_step(uint32_t busy) {
             rec[0] = REG(SPI1 + 0x04) | (uint32_t)sw_c[sw_i].len << 20;
             rec[1] = sw_c[sw_i].r10 | (uint32_t)sw_c[sw_i].sb << 16;
             sw_set(sw_c[sw_i].r10);
-            sw_rxcfg = SW_RX_CFG ^ sw_c[sw_i].rx_xor; sw_rx104 = sw_c[sw_i].rx104_0 ? 0u : SW_RX_104;
-            if (sw_c[sw_i].s0c) REG(SPI1 + 0x0C) = sw_0c | sw_c[sw_i].s0c;
+            sw_rxcfg = sw_c[sw_i].rxcfg ? sw_c[sw_i].rxcfg : SW_RX_CFG; sw_sync = sw_c[sw_i].sync ? sw_c[sw_i].sync : 0xFFu;
             if (!sw_i) sw_res[SW_SNAP + 2] = REG(SPI1 + 0x10);
             sw_phase = 2; sw_skip = 2;
         } else if (sw_ok >= SW_SETTLE) sw_phase = 1;
@@ -397,9 +409,13 @@ static int sw_step(uint32_t busy) {
 }
 #define SW_AT  sw_at
 #define SW_LEN sw_len
+#define SW_SYNC sw_sync
+#define SW_RXCFG sw_rxcfg
 #else
 #define SW_AT  0u
 #define SW_LEN link_n
+#define SW_SYNC 0xFFu
+#define SW_RXCFG 0x800200C1u
 #endif
 static void spi1_block(void) {
     if (dsp_quiet) return;
@@ -417,12 +433,15 @@ static void spi1_block(void) {
     REG(SPI1 + 0x08) = SW_LEN;
     REG(DMA0 + 0x114) = SW_LEN;
     REG(DMA0 + 0x108) = SPI1;   REG(DMA0 + 0x10C) = RAW_RX + SW_AT;
-    REG(DMA0 + 0x104) = sw_rx104;
-    REG(DMA0 + 0x100) = sw_rxcfg;
+    REG(DMA0 + 0x104) = 0x14D7u;
+    REG(DMA0 + 0x100) = SW_RXCFG;
     REG(DMA0 + 0x134) = SW_LEN;
     REG(DMA0 + 0x128) = RAW_TX + SW_AT; REG(DMA0 + 0x12C) = SPI1;
     REG(DMA0 + 0x120) = 0x80020091u;
-    REG(DMA0 + 0x28) = 0xFFu;                             /* clear done flags (polled design) */
+    REG(DMA0 + 0x28) = SW_SYNC;
+#ifdef GP5_SPI_SWEEP
+    if (sw_sync != 0xFFu) sw_res[SW_SNAP + 67] = REG(DMA0 + 0x28);
+#endif
     ST[21]++;
 }
 #endif
