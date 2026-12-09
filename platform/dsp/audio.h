@@ -244,12 +244,14 @@ static void spi1_quiet(void) {
     REG(SPI1 + 0x04) = 0x00021000u;
 }
 #ifdef GP5_SPI_SWEEP
-/* The link sweep (spi_sweep.h): each candidate runs SW_RUN exchanges (cut at SW_CUT bad frames) after SW_SETTLE clean
- * ones on stock and one that announces it; fw_process() and USB audio pause with the outputs silent, and stock stays at
- * the end. An exchange is done when SPI-1's count (+0x08) is down to 0; one that is not after 8 blocks, or SW_WAIT stock
- * exchanges without SW_SETTLE clean ones in a row, starts SPI-1 and its DMA channels afresh (given up after 4). SPI-1's
- * receive FIFO carries an exchange's last 4 bytes into the next (the link's lag of 4) and switching it off and on drops
- * them (pedal, image 41: the receive DMA then ends 4 bytes short), so the 2 frames after a switch are not counted. */
+/* The link sweep (spi_sweep.h): each candidate, a clock and a length the exchange is cut into, runs SW_RUN exchanges
+ * (cut at SW_CUT bad frames) after SW_SETTLE clean ones on stock and one that announces it; fw_process() and USB audio
+ * pause with the outputs silent, and stock stays at the end. One piece goes out per block; a piece is done when SPI-1's
+ * count (+0x08) is down to 0, and one that is not after 8 blocks, or SW_WAIT stock exchanges without SW_SETTLE clean ones
+ * in a row, starts SPI-1 and its DMA channels afresh (given up after 4). SPI-1's receive FIFO carries an exchange's last
+ * 4 bytes into the next (the link's lag of 4) and switching it off and on drops them, so the 2 frames after a switch are
+ * not counted. On the pedal (image 43/44) whole exchanges stopped mid-way at divider 1 (436 bytes) and 0 (120 bytes),
+ * the receive channel off and its FIFO full: the pieces tell whether short ones get through. */
 #include "spi_sweep.h"
 #if defined(GP5_LINK_PIPELINED) || defined(GP5_USB_ON_DEMAND)
 #error "spi_sweep checks a frame before the next exchange starts and needs a fixed length"
@@ -257,34 +259,20 @@ static void spi1_quiet(void) {
 #define SW_STOCK04 0x000CC110u
 #define SW_WARM    (3u * GP5_SAMPLE_RATE / GP5_BLOCK)
 #define SW_SETTLE  64u
-#define SW_RUN     2048u
+#define SW_RUN     512u
 #define SW_CUT     64u
 #define SW_WAIT    4096u
-/* stock; +0x10 at divider 1, then 0, with one bit flipped (0xFF: none); +0x04 with one more bit set; the slave's
- * control with one bit flipped at divider 1, the first also at 0 */
-static const uint8_t sw_b10[] = { 0xFF, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15 };
-static const uint8_t sw_b04[] = { 0, 1, 2, 3, 5, 6, 7, 9, 10, 11, 13, 16, 17 };
-static const uint8_t sw_bs[] = { 2, 3, 4, 7, 8, 9, 10, 11 };
-_Static_assert(2 + 2 * sizeof sw_b10 + sizeof sw_b04 + sizeof sw_bs == SW_N, "SW_N");
+static const struct { uint16_t r10, len; } sw_c[] = {
+    { GP5_SPI1_CLOCK, 0 }, { 0x3E9, 0 }, { 0x3E9, 416 }, { 0x3E9, 208 }, { 0x3E9, 104 }, { 0x3E9, 52 },
+    { 0x3E8, 0 }, { 0x3E8, 416 }, { 0x3E8, 208 }, { 0x3E8, 104 }, { 0x3E8, 52 }, { 0x3E8, 24 } };
+_Static_assert(sizeof sw_c / sizeof sw_c[0] == SW_N, "SW_N");
 static uint32_t sw_res[SW_WORDS] __attribute__((section(".large")));
-static uint32_t sw_i, sw_n, sw_ok, sw_wait, sw_busy, sw_lag, sw_tries, sw_skip;
+static uint32_t sw_i, sw_n, sw_ok, sw_wait, sw_busy, sw_lag, sw_tries, sw_skip, sw_at, sw_len = LINK_N;
 static uint8_t sw_on, sw_phase, spi_quiet;                /* spi_quiet: fw_process() pauses */
-static void sw_cand(uint32_t i, uint32_t *r04, uint32_t *r10, uint32_t *sb) {
-    *r04 = SW_STOCK04; *r10 = 0x3E9u; *sb = 0;
-    if (!i--) *r10 = GP5_SPI1_CLOCK;
-    else if (i < 2u * sizeof sw_b10) {
-        const uint32_t b = sw_b10[i % sizeof sw_b10];
-        *r10 = (i < sizeof sw_b10 ? 0x3E9u : 0x3E8u) ^ (b < 32u ? 1u << b : 0u);
-    }
-    else if ((i -= 2u * sizeof sw_b10) < sizeof sw_b04) *r04 |= 1u << sw_b04[i];
-    else if ((i -= sizeof sw_b04) < sizeof sw_bs) *sb = sw_bs[i] + 1u;
-    else { *sb = sw_bs[0] + 1u; *r10 = 0x3E8u; }
-}
-#define SW_EXTRA04 0x00032EEFu                            /* the +0x04 bits candidates set */
-/* +0x04 from what it reads back, as image 40's clock sweep did (that ran stock clean; writing the values outright
- * stalled the next exchange on the pedal): bit 4 off, the clock, on */
-static void sw_set(uint32_t r04, uint32_t r10) {
-    const uint32_t c = (REG(SPI1 + 0x04) & ~SW_EXTRA04) | (r04 & SW_EXTRA04);
+static uint32_t sw_piece(void) { return sw_phase == 2u && sw_c[sw_i].len ? sw_c[sw_i].len : link_n; }
+/* +0x04 from what it reads back, as image 40's clock sweep did: bit 4 off, the clock, on */
+static void sw_set(uint32_t r10) {
+    const uint32_t c = REG(SPI1 + 0x04);
     REG(SPI1 + 0x04) = c & ~0x10u;
     REG(SPI1 + 0x10) = r10;
     REG(SPI1 + 0x04) = c;
@@ -300,11 +288,11 @@ static void sw_restart(void) {
     if (++sw_tries > 4u) { sw_i = SW_N; sw_res[0] = 0xFEu; spi_quiet = 8; }
 }
 static void sw_end(void) {                                /* this candidate is over: back to stock */
-    sw_set(SW_STOCK04, GP5_SPI1_CLOCK);
+    sw_set(GP5_SPI1_CLOCK);
     sw_phase = 0; sw_n = sw_ok = sw_wait = sw_tries = 0;
     if (++sw_i == SW_N) { sw_res[0] = 0xFFu; spi_quiet = 8; }
 }
-/* before each exchange, with busy = the DMA's busy bit: 0 while the last one is still running (no new one) */
+/* before each piece, with busy = the DMA's busy bit: 0 while the last one is still running (no new one) */
 static int sw_step(uint32_t busy) {
     volatile uint8_t *rx = (volatile uint8_t *)RAW_RX;
     volatile uint32_t *rec = sw_res + 4u + SW_REC * sw_i, *tx = (volatile uint32_t *)(RAW_TX + 4u);
@@ -323,9 +311,17 @@ static int sw_step(uint32_t busy) {
         sw_on = spi_quiet = 1; sw_n = 0;
     } else if (busy || REG(SPI1 + 0x08)) {
         if (++sw_busy < 8u) return 0;
-        if (sw_phase == 2u) rec[1] |= 1u << 31 | (REG(SPI1 + 0x08) / 8u > 127u ? 127u : REG(SPI1 + 0x08) / 8u) << 24;
+        if (sw_phase == 2u) {                             /* what had come in, and where it stopped */
+            rec[1] |= 1u << 31 | (REG(SPI1 + 0x08) / 8u > 127u ? 127u : REG(SPI1 + 0x08) / 8u) << 24;
+            if (!sw_skip) sw_frame(rec, rx, link_n, sw_lag, LINK_SYNC_N, SW_PAT_N, sw_word(1, SW_PAT_N), LINK_T);
+        }
         sw_restart();
         if (sw_phase == 2u) sw_end();
+    } else if (sw_at + sw_len < link_n) {                 /* the next piece of the same exchange */
+        sw_busy = 0;
+        sw_at += sw_len;
+        sw_len = link_n - sw_at < sw_len ? link_n - sw_at : sw_len;
+        return 1;
     } else if (sw_phase == 2u && sw_skip) sw_skip--;
     else if (sw_phase == 2u) {
         sw_frame(rec, rx, link_n, sw_lag, LINK_SYNC_N, SW_PAT_N, sw_word(1, SW_PAT_N), LINK_T);
@@ -336,11 +332,9 @@ static int sw_step(uint32_t busy) {
         if (ok) sw_lag = o; else sw_res[2]++;
         sw_ok = ok ? sw_ok + 1u : 0u;
         if (sw_phase == 1u) {
-            uint32_t r04, r10, sb;
-            sw_cand(sw_i, &r04, &r10, &sb);
-            rec[0] = r04; rec[1] = r10 | sb << 16;
-            sw_set(r04, r10);
-            if (!sw_i) sw_res[SW_SNAP + 2] = REG(SPI1 + 0x04);
+            rec[0] = REG(SPI1 + 0x04) | (uint32_t)sw_c[sw_i].len << 20; rec[1] = sw_c[sw_i].r10;
+            sw_set(sw_c[sw_i].r10);
+            if (!sw_i) sw_res[SW_SNAP + 2] = REG(SPI1 + 0x10);
             sw_phase = 2; sw_skip = 2;
         } else if (sw_ok >= SW_SETTLE) sw_phase = 1;
         else if (++sw_wait > SW_WAIT) { sw_restart(); sw_wait = 0; }
@@ -348,18 +342,20 @@ static int sw_step(uint32_t busy) {
     sw_busy = 0;
     sw_res[0] = sw_i < SW_N ? sw_i | sw_phase << 8 | sw_n << 12 : sw_res[0];
     sw_res[3] = (sw_res[3] & 0xFFFFu) | sw_lag << 16;
+    sw_at = 0; sw_len = sw_i < SW_N ? sw_piece() : link_n;
     if (sw_i >= SW_N) tx[1] = SW_HDR(0, 0, 0);            /* settling: the control processor counts nothing more */
     else {
-        uint32_t r04, r10, sb;
-        sw_cand(sw_i, &r04, &r10, &sb);
-        tx[0] = SW_PAT_D; tx[1] = SW_HDR(sw_i, sw_phase, sb);
+        tx[0] = SW_PAT_D; tx[1] = SW_HDR(sw_i, sw_phase, 0);
         for (uint32_t i = 2; i < LINK_T; i++) tx[i] = sw_word(i, SW_PAT_D);
         for (uint32_t i = 0; i < link_n; i += 4) REG(RAW_RX + i) = SW_FILL * 0x01010101u;
-        REG(DMA0 + 0x100) &= ~1u;                         /* channels start afresh: one left armed short ran on */
-        REG(DMA0 + 0x120) &= ~1u;
     }
     return 1;
 }
+#define SW_AT  sw_at
+#define SW_LEN sw_len
+#else
+#define SW_AT  0u
+#define SW_LEN link_n
 #endif
 static void spi1_block(void) {
     if (dsp_quiet) return;
@@ -369,13 +365,17 @@ static void spi1_block(void) {
 #else
     if (REG(DMA0 + 0x20) & 0x2u) { ST[22]++; return; }    /* previous transfer still busy */
 #endif
+#ifdef GP5_SPI_SWEEP
+    REG(DMA0 + 0x100) &= ~1u;                             /* channels start afresh: one left armed short ran on */
+    REG(DMA0 + 0x120) &= ~1u;
+#endif
     REG(SPI1 + 0x04) &= ~0x1000u;                         /* stock 0x7dfc */
-    REG(SPI1 + 0x08) = link_n;
-    REG(DMA0 + 0x114) = link_n;
-    REG(DMA0 + 0x108) = SPI1;   REG(DMA0 + 0x10C) = RAW_RX;
+    REG(SPI1 + 0x08) = SW_LEN;
+    REG(DMA0 + 0x114) = SW_LEN;
+    REG(DMA0 + 0x108) = SPI1;   REG(DMA0 + 0x10C) = RAW_RX + SW_AT;
     REG(DMA0 + 0x100) = 0x800200C1u;
-    REG(DMA0 + 0x134) = link_n;
-    REG(DMA0 + 0x128) = RAW_TX; REG(DMA0 + 0x12C) = SPI1;
+    REG(DMA0 + 0x134) = SW_LEN;
+    REG(DMA0 + 0x128) = RAW_TX + SW_AT; REG(DMA0 + 0x12C) = SPI1;
     REG(DMA0 + 0x120) = 0x80020091u;
     REG(DMA0 + 0x28) = 0xFFu;                             /* clear done flags (polled design) */
     ST[21]++;
