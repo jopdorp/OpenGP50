@@ -165,11 +165,14 @@ static uint32_t link_n = LINK_N;         /* bytes in the next exchange */
 #ifndef GP5_SPI1_CLOCK
 #define GP5_SPI1_CLOCK 0x3EAu            /* SPI-1 +0x10 as stock sets it: about 8 MHz (191 DSP cycles a byte) */
 #endif
+/* the receive channel reads one byte per request: stock's burst of 8 reads stale bytes from 16 Mbit/s on (image 47) */
+#define SPI1_RX_CSR 0x800000C1u
 static void spi1_init(void) {
     for (uint32_t a = RAW_RX; a < RAW_TX + LINK_N; a += 4) REG(a) = 0;
+    ST[21] = ST[22] = ST[23] = ST[32] = ST[33] = ST[34] = 0;
     REG(RAW_TX) = LINK_SYNC_D;
     REG(DMA0 + 0x108) = SPI1;   REG(DMA0 + 0x10C) = RAW_RX;
-    REG(DMA0 + 0x100) = 0x800200C0u;          /* stock 0x800200c1 without arming */
+    REG(DMA0 + 0x100) = SPI1_RX_CSR & ~1u;
     REG(DMA0 + 0x104) = 0x14D7u;
     REG(DMA0 + 0x228) = 0x23u;
     REG(DMA0 + 0x128) = RAW_TX; REG(DMA0 + 0x12C) = SPI1;
@@ -259,6 +262,12 @@ static void spi1_take(void) {                             /* before fw_process()
         return;
     }
     link_lag = o;
+    const uint32_t seen = ST[33];                         /* lag + 1 | how often it moved << 8 */
+    if ((seen & 0xFFu) != o + 1u) ST[33] = ((seen & 0xFFu) ? (seen & ~0xFFu) + 0x100u : 0u) | (o + 1u);
+#ifdef GP5_LINK_PIPELINED
+    const volatile uint8_t *e = r + o + 4u + 4u * LINK_T;
+    if (((uint32_t)e[0] | (uint32_t)e[1] << 8 | (uint32_t)e[2] << 16 | (uint32_t)e[3] << 24) != ~LINK_SYNC_N) ST[34]++;
+#endif
 #ifdef GP5_USB_ON_DEMAND
     const uint32_t nw = link_n == LINK_N ? LINK_T : GP5_USB_PLAY_AT;
     link_n = r[o] & 1u ? LINK_N : LINK_N_IDLE;
@@ -444,7 +453,7 @@ static int sw_step(uint32_t busy) {
 #define SW_AT  0u
 #define SW_LEN link_n
 #define SW_SYNC 0xFFu
-#define SW_RXCFG 0x800200C1u
+#define SW_RXCFG SPI1_RX_CSR
 #endif
 static void spi1_block(void) {
     if (dsp_quiet) return;
@@ -475,6 +484,13 @@ static void spi1_block(void) {
 #ifdef GP5_LINK_PIPELINED
     link_t0 = REG(0xE0001004u);
 #endif
+    if (ST[21] < 16u) {                                   /* the wire's pace after start-up: cycles for bytes 16..80 */
+        const uint32_t t0 = REG(0xE0001004u);
+        while (REG(DMA0 + 0x114) > SW_LEN - 16u && REG(0xE0001004u) - t0 < 100000u) {}
+        const uint32_t t1 = REG(0xE0001004u);
+        while (REG(DMA0 + 0x114) > SW_LEN - 80u && REG(0xE0001004u) - t0 < 100000u) {}
+        ST[35] = REG(0xE0001004u) - t1;
+    }
 #ifdef GP5_SPI_SWEEP
     if (sw_sync != 0xFFu) sw_res[SW_SNAP + 67] = REG(DMA0 + 0x28);
 #endif

@@ -107,8 +107,15 @@ static int32_t *gp5_link_out(void);
 #define GP5_CYCLES_WORST (*(volatile uint32_t *)0x20007F78u)     /* worst block since boot */
 #define GP5_LATE_BLOCKS  (*(volatile uint32_t *)0x20007F7Cu)     /* blocks that finished after the next one was ready */
 #define GP5_CYCLE_COUNT() (*(volatile uint32_t *)0xE0001004u)    /* the core's cycle counter now: time code with it */
+#define GP5_LINK_SKIPPED (*(volatile uint32_t *)0x20007F58u)     /* exchanges not started: the last one still running */
+#define GP5_LINK_NOSYNC  (*(volatile uint32_t *)0x20007F5Cu)     /* exchanges without the control processor's sync word */
+#define GP5_LINK_WAITOUT (*(volatile uint32_t *)0x20007F80u)     /* pipelined: waits for an exchange's end that ran out */
+#define GP5_LINK_LAG     (*(volatile uint32_t *)0x20007F84u)     /* the sync word's byte offset + 1 | its changes << 8 */
+#define GP5_LINK_CUT     (*(volatile uint32_t *)0x20007F88u)     /* frames whose end word is not where their sync puts it */
+#define GP5_LINK_WIRE    (*(volatile uint32_t *)0x20007F8Cu)     /* core cycles for 64 bytes on the wire */
 #else                                                             /* tools/run_effect.py, on the computer */
-static __attribute__((unused)) uint32_t GP5_CYCLES_LAST, GP5_CYCLES_WORST, GP5_LATE_BLOCKS;
+static __attribute__((unused)) uint32_t GP5_CYCLES_LAST, GP5_CYCLES_WORST, GP5_LATE_BLOCKS, GP5_LINK_SKIPPED, GP5_LINK_NOSYNC,
+    GP5_LINK_WAITOUT, GP5_LINK_LAG, GP5_LINK_CUT, GP5_LINK_WIRE;
 #define GP5_CYCLE_COUNT() 0u                                       /* (no cycles counted on the computer) */
 static int32_t gp5_host_link[2][GP5_LINK_WORDS];                  /* no control processor here: words in stay 0 */
 static __attribute__((unused)) const int32_t *gp5_link_in(void) { return gp5_host_link[0]; }
