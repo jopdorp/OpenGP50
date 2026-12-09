@@ -47,30 +47,6 @@ volatile uint32_t gp5_link_blocks, gp5_link_early, gp5_link_failed, gp5_link_los
 #define BYTES_IDLE (4u + GP5_USB_PLAY_AT * 4u + PAD)
 static uint8_t idle[2], rx_idle[2];
 #endif
-#ifdef GP5_SPI_SWEEP
-/* The DSP's SPI-1 clock sweep (platform/dsp/audio.h): while its frames carry PAT_D, the words both ways are a known
- * pattern, [marker][sequence][errors seen][xorshift of the two before], on_block() and USB audio pause, and this side
- * counts the DSP's frames that are missing, out of order or wrong. */
-#define PAT_D 0x5EED5A17u
-#define PAT_N 0x5EED5A71u
-static uint32_t pat_on, pat_seq, pat_last, pat_err, pat_resync;
-static uint32_t pat_xs(uint32_t x) { x ^= x << 13; x ^= x >> 17; return x ^ x << 5; }
-static int link_pattern(const uint32_t *w, uint32_t *out)  /* w: 0 when the DSP's sync word was missing */
-{
-    uint32_t x, i;
-    int ok;
-    if (w ? w[0] != PAT_D : !pat_on) return (int)(pat_on = 0);
-    ok = w && (!pat_on || pat_resync || w[1] == pat_last + 1u);
-    x = w ? (w[1] * 0x9E3779B9u + w[2]) | 1u : 0u;
-    for (i = 3; ok && i < LINK_T; i++) ok = w[i] == (x = pat_xs(x));
-    if (ok) pat_last = w[1]; else pat_err++;
-    pat_resync = !ok; pat_on = 1;
-    x = (++pat_seq * 0x9E3779B9u + pat_err) | 1u;
-    out[0] = PAT_N; out[1] = pat_seq; out[2] = pat_err;
-    for (i = 3; i < LINK_T; i++) out[i] = x = pat_xs(x);
-    return 1;
-}
-#endif
 
 static const int32_t *find_words(const int32_t *raw)       /* the words after the DSP's sync word, or 0 */
 {
@@ -131,6 +107,51 @@ static void link_rearm(int32_t *send, lk_ev_t *ev)
 #endif
 }
 
+#ifdef GP5_SPI_SWEEP
+/* The DSP's link sweep (platform/dsp/spi_sweep.h, audio.h): while its frames carry SW_PAT_D, on_block() and USB audio
+ * pause, this side answers with its fixed frame and checks each of the DSP's against the candidate its last good header
+ * named (records in gp5_sw_ctl, read by the computer through the firmware), and flips the slave bit a candidate asks
+ * for from the exchange after its announcement until a settling header comes, or after SW_SLAVE_MS. */
+#include "spi_sweep.h"
+#define SW_SLAVE_MS 3500u                           /* a candidate's SW_RUN exchanges, and some */
+volatile uint32_t gp5_sw_ctl[SW_WORDS];
+static uint32_t sw_on, sw_hdr, sw_lag, sw_bit, sw_base, sw_t;
+static void sw_slave(uint32_t b)                   /* the slave bit + 1 to flip, 0 for none */
+{
+    if (b == sw_bit) return;
+    if (!sw_bit) sw_base = gp5_spis_ctrl();
+    gp5_spis_ctrl_set(b ? sw_base ^ 1u << (b - 1u) : sw_base);
+    sw_bit = b; sw_t = gp5_ms();
+}
+static int link_sweep(int32_t *raw_words, uint32_t *out)  /* 1 while the sweep runs */
+{
+    const volatile uint8_t *raw = (const volatile uint8_t *)raw_words;
+    const uint32_t o = sw_find(raw, SYNC_D), h = o == 0xFFu ? 0u : sw_rd(raw + o + 8u);
+    uint32_t x[8], i;
+    if (o != 0xFFu && sw_rd(raw + o + 4u) != SW_PAT_D) { sw_slave(0); return (int)(sw_on = 0); }
+    if (!sw_on) {
+        if (o == 0xFFu) return 0;
+        for (i = 0; i < SW_WORDS; i++) gp5_sw_ctl[i] = 0;
+        gp5_sw_ctl[1] = SW_N | SW_REC << 8 | LINK_T << 16;
+        sw_on = 1; sw_hdr = 0;
+    }
+    if (o != 0xFFu && SW_HDR_OK(h) && (h >> 8 & 0xFu) < 2u && !sw_check(raw, BYTES, o, SYNC_D, SW_PAT_D, h, LINK_T, x)) {
+        sw_slave(h >> 8 & 0xFu ? h >> 16 & 0xFFu : 0u);
+        if (h >> 8 & 0xFu) gp5_sw_ctl[4u + SW_REC * (h & 0xFFu)] = h;
+        sw_hdr = gp5_sw_ctl[0] = h; sw_lag = o;
+    } else if (sw_hdr >> 8 & 0xFu)
+        sw_frame(gp5_sw_ctl + 4u + SW_REC * (sw_hdr & 0xFFu), raw, BYTES, sw_lag, SYNC_D, SW_PAT_D,
+                 (sw_hdr & ~0xF00u) | 0x200u, LINK_T);
+    else gp5_sw_ctl[2]++;
+    gp5_sw_ctl[3] = (gp5_sw_ctl[3] & 0xFFFFu) | sw_lag << 16;
+    for (i = 0; i < BYTES; i += 4u) raw_words[i / 4u] = (int32_t)(SW_FILL * 0x01010101u);
+    LINES(raw_words, NDS32_CCTL_L1D_VA_WBINVAL);
+    out[0] = SW_PAT_N;
+    for (i = 1; i < LINK_T; i++) out[i] = sw_word(i, SW_PAT_N);
+    return 1;
+}
+#endif
+
 void gp5_link_irq(void)
 {
     unsigned k = cur;
@@ -179,7 +200,7 @@ void gp5_link_irq(void)
         if (rx_idle[k]) { for (i = 0; i < LINK_T; i++) in_copy[i] = i < GP5_USB_PLAY_AT ? in[i] : 0; in = in_copy; }
 #endif
 #ifdef GP5_SPI_SWEEP
-        const int pattern = link_pattern(resync ? 0 : (const uint32_t *)in, (uint32_t *)tx[k] + 1);
+        const int pattern = link_sweep(rx[k], (uint32_t *)tx[k] + 1);
 #else
         const int pattern = 0;
 #endif
@@ -257,6 +278,13 @@ void gp5_link_check(void)
     static uint32_t seen, since;
     uint32_t now = gp5_ms(), b = gp5_link_blocks;
     if (!started) return;
+#ifdef GP5_SPI_SWEEP
+    if (sw_bit && now - sw_t > SW_SLAVE_MS) {       /* the DSP's settling header never came through */
+        const int g = GIE_STATE_GET();
+        GIE_DISABLE(); sw_slave(0); gp5_sw_ctl[3]++;
+        if (g) GIE_ENABLE();
+    }
+#endif
     if (lk_state == 2) {                            /* the diagnostics' ring, frozen around a run of lost frames */
         static unsigned dumps;
         unsigned i;

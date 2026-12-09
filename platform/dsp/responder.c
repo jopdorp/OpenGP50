@@ -306,9 +306,11 @@ static void handle(const uint8_t *p, uint32_t n) {
     }
 #endif
 #ifdef GP5_SPI_SWEEP
-    case 0x7F0F: {                    /* the SPI-1 clock sweep (audio.h): [cmd][len] ST[46..61] */
-        uint8_t r[4 + 64] = { 0x0F, 0x7F, 68, 0 };
-        for (uint32_t i = 0; i < 64; i++) r[4 + i] = (uint8_t)(ST[46 + i / 4] >> (8 * (i % 4)));
+    case 0x7F0F: {                    /* the link sweep (audio.h): [cmd][len][page] -> [cmd][72][page][its 16 words] */
+        const uint32_t pg = n > 4 ? p[4] : 0;
+        uint8_t r[8 + 64] = { 0x0F, 0x7F, 72, 0, (uint8_t)pg };
+        for (uint32_t i = 0; i < 64; i++)
+            r[8 + i] = 16u * pg + i / 4 < SW_WORDS ? (uint8_t)(sw_res[16u * pg + i / 4] >> (8 * (i % 4))) : 0;
         send_frame(r, sizeof r);
         break;
     }

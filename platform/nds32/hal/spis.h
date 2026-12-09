@@ -16,4 +16,7 @@ int  gp5_spis_cs_idle(void);                                 /* 1 between exchan
  * bit 10 error) and the channel's length register, without changing anything */
 uint32_t gp5_spis_flags(void);
 uint32_t gp5_spis_ch_status(int tx);
+/* (1.2 bench, the link sweep) the slave control register without its DMA request bits; set it, keeping them */
+uint32_t gp5_spis_ctrl(void);
+void gp5_spis_ctrl_set(uint32_t v);
 #endif

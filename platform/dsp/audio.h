@@ -177,9 +177,6 @@ static void spi1_init(void) {
     REG(SPI1 + 0x10) = GP5_SPI1_CLOCK;
     REG(SPI1 + 0x08) = LINK_N;
     REG(SPI1 + 0x04) = 0x000CC110u;
-#ifdef GP5_SPI_SWEEP
-    for (uint32_t i = 46; i < 62; i++) ST[i] = 0;
-#endif
 }
 /* The firmware's view (gp5_dsp.h, GP5_AUDIO_LINK): during fw_process() gp5_link_in() holds the words the control
  * processor sent in the exchange started after the previous block (zeros if its sync word was not found), and
@@ -247,101 +244,117 @@ static void spi1_quiet(void) {
     REG(SPI1 + 0x04) = 0x00021000u;
 }
 #ifdef GP5_SPI_SWEEP
-/* SPI-1 clock sweep (1.2 bench, firmware.json audio.spi_sweep). Stock writes +0x10 = 0x3EA from a table and its fields
- * are not documented, so each value below is timed and checked on the wire. Once the link has run in sync for 3 s,
- * both sides send a known pattern instead of the firmware's words, [marker][sequence][errors seen][xorshift of the
- * two before] (audio_link.c answers in kind), and fw_process() and USB audio pause with the outputs silent. Each value
- * runs SPI_RUN exchanges after SPI_SETTLE clean ones on stock; a frame with its sync word, marker, sequence or any
- * word wrong is an error, counted on each side. The wire time runs from arming the DMA to the last received byte
- * landing (a marker byte overwritten), watched from the main loop: DMA0 +0x20, polled before, clears within a byte.
- * Results (0x7F0F): per value value | DSP-side errors (to 31) << 10 | control-side errors (to 31) << 15 | worst wire
- * cycles / 64 << 20, then the fastest clean value, which stays, and the state (value index | exchanges << 8; 0xFF
- * done, 0xFE given up: stock never ran clean). */
-#ifdef GP5_LINK_PIPELINED
-#error "spi_sweep checks a frame before the next exchange starts: not with link_pipelined"
+/* The link sweep (spi_sweep.h): each candidate runs SW_RUN exchanges (cut at SW_CUT bad frames) after SW_SETTLE clean
+ * ones on stock and one that announces it; fw_process() and USB audio pause with the outputs silent, and stock stays at
+ * the end. A frame is done when its last byte has replaced SW_FILL; one that is not after 8 blocks, or SW_WAIT stock
+ * exchanges without SW_SETTLE clean ones in a row, starts SPI-1 and its DMA channels afresh (given up after 4). */
+#include "spi_sweep.h"
+#if defined(GP5_LINK_PIPELINED) || defined(GP5_USB_ON_DEMAND)
+#error "spi_sweep checks a frame before the next exchange starts and needs a fixed length"
 #endif
-#define PAT_D      0x5EED5A17u
-#define PAT_N      0x5EED5A71u
-#define SPI_WARM   (3u * GP5_SAMPLE_RATE / GP5_BLOCK)
-#define SPI_SETTLE 256u
-#define SPI_RUN    10240u
-#define SPI_MARK   0xA5u                                  /* the control processor's frame ends in zero padding */
-static const uint16_t spi_try[] = { 0x3EA, 0x2EA, 0x1EA, 0x3FA, 0x3CA, 0x3E8, 0x3E7, 0x3E6, 0x3E5, 0x3E4, 0x3E3, 0x3E2,
-                                    0x3E1, 0x3E0 };
-#define SPI_N   (sizeof spi_try / sizeof spi_try[0])
-#define SPI_RES ((volatile uint32_t *)&ST[46])            /* ST[46..59], then the chosen value and the state */
-static uint32_t spi_i, spi_n, spi_stall, spi_seq, spi_last, spi_err, spi_ctl, spi_ctl0, spi_wire, spi_t0, spi_seen;
-static uint8_t spi_on, spi_resync, spi_wait, spi_quiet;  /* spi_quiet: fw_process() pauses */
-static uint32_t spi_xs(uint32_t x) { x ^= x << 13; x ^= x >> 17; return x ^ x << 5; }
-static void spi_set(uint32_t v) {                         /* off (+0x04 bit 4, set last by stock), clock, on */
-    uint32_t c = REG(SPI1 + 0x04);
-    REG(SPI1 + 0x04) = c & ~0x10u;
-    REG(SPI1 + 0x10) = v;
-    REG(SPI1 + 0x04) = c;
+#define SW_STOCK04 0x000CC110u
+#define SW_WARM    (3u * GP5_SAMPLE_RATE / GP5_BLOCK)
+#define SW_SETTLE  64u
+#define SW_RUN     2048u
+#define SW_CUT     64u
+#define SW_WAIT    4096u
+/* stock; +0x10 at divider 1, then 0, with one bit flipped (0xFF: none); +0x04 with one more bit set; the slave's
+ * control with one bit flipped at divider 1, the first also at 0 */
+static const uint8_t sw_b10[] = { 0xFF, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15 };
+static const uint8_t sw_b04[] = { 0, 1, 2, 3, 5, 6, 7, 9, 10, 11, 13, 16, 17 };
+static const uint8_t sw_bs[] = { 2, 3, 4, 7, 8, 9, 10, 11 };
+_Static_assert(2 + 2 * sizeof sw_b10 + sizeof sw_b04 + sizeof sw_bs == SW_N, "SW_N");
+static uint32_t sw_res[SW_WORDS] __attribute__((section(".large")));
+static uint32_t sw_i, sw_n, sw_ok, sw_wait, sw_busy, sw_lag, sw_tries;
+static uint8_t sw_on, sw_phase, spi_quiet;                /* spi_quiet: fw_process() pauses */
+static void sw_cand(uint32_t i, uint32_t *r04, uint32_t *r10, uint32_t *sb) {
+    *r04 = SW_STOCK04; *r10 = 0x3E9u; *sb = 0;
+    if (!i--) *r10 = GP5_SPI1_CLOCK;
+    else if (i < 2u * sizeof sw_b10) {
+        const uint32_t b = sw_b10[i % sizeof sw_b10];
+        *r10 = (i < sizeof sw_b10 ? 0x3E9u : 0x3E8u) ^ (b < 32u ? 1u << b : 0u);
+    }
+    else if ((i -= 2u * sizeof sw_b10) < sizeof sw_b04) *r04 |= 1u << sw_b04[i];
+    else if ((i -= sizeof sw_b04) < sizeof sw_bs) *sb = sw_bs[i] + 1u;
+    else { *sb = sw_bs[0] + 1u; *r10 = 0x3E8u; }
 }
-static int spi_frame_ok(void) {
-    const volatile uint32_t *w = (const volatile uint32_t *)LINK_IN;
-    uint32_t x = (w[1] * 0x9E3779B9u + w[2]) | 1u;
-    if (link_lag == 0xFFFFFFFFu || w[0] != PAT_N || (!spi_resync && w[1] != spi_last + 1u)) return 0;
-    for (uint32_t i = 3; i < LINK_T; i++) if (w[i] != (x = spi_xs(x))) return 0;
-    spi_last = w[1]; spi_ctl = w[2];
+static void sw_set(uint32_t r04, uint32_t r10) {          /* off (+0x04 bit 4, set last by stock), values, on; CS high */
+    REG(SPI1 + 0x04) = (r04 | 0x1000u) & ~0x10u;
+    REG(SPI1 + 0x10) = r10;
+    REG(SPI1 + 0x04) = r04 | 0x1000u;
+}
+static void sw_restart(void) {
+    REG(DMA0 + 0x100) &= ~1u;
+    REG(DMA0 + 0x120) &= ~1u;
+    REG(DMA0 + 0x28) = 0xFFu;
+    sw_set(SW_STOCK04, GP5_SPI1_CLOCK);
+    sw_res[3]++;
+    if (++sw_tries > 4u) { sw_i = SW_N; sw_res[0] = 0xFEu; spi_quiet = 8; }
+}
+static void sw_end(void) {                                /* this candidate is over: back to stock */
+    sw_set(SW_STOCK04, GP5_SPI1_CLOCK);
+    sw_phase = 0; sw_n = sw_ok = sw_wait = sw_tries = 0;
+    if (++sw_i == SW_N) { sw_res[0] = 0xFFu; spi_quiet = 8; }
+}
+/* before each exchange, with busy = the DMA's busy bit: 0 while the last one is still running (no new one) */
+static int sw_step(uint32_t busy) {
+    volatile uint8_t *rx = (volatile uint8_t *)RAW_RX;
+    volatile uint32_t *rec = sw_res + 4u + SW_REC * sw_i, *tx = (volatile uint32_t *)(RAW_TX + 4u);
+    uint32_t x[8];
+    if (sw_i >= SW_N) {
+        if (spi_quiet && !--spi_quiet) for (uint32_t i = 0; i < LINK_T; i++) tx[i] = 0;   /* no stray marker after */
+        return !busy;
+    }
+    if (!sw_on) {
+        if (busy) return 0;
+        sw_n = link_lag == 0xFFFFFFFFu ? 0u : sw_n + 1u;
+        if (sw_n < SW_WARM) return 1;
+        for (uint32_t i = 0; i < SW_WORDS; i++) sw_res[i] = 0;
+        sw_res[1] = SW_N | SW_REC << 8 | LINK_T << 16;
+        sw_on = spi_quiet = 1; sw_n = 0;
+    } else if (busy || rx[link_n - 1u] == SW_FILL) {
+        if (++sw_busy < 8u) return 0;
+        if (sw_phase == 2u) rec[1] |= 1u << 31;
+        sw_restart();
+        if (sw_phase == 2u) sw_end();
+    } else if (sw_phase == 2u) {
+        sw_frame(rec, rx, link_n, sw_lag, LINK_SYNC_N, SW_PAT_N, sw_word(1, SW_PAT_N), LINK_T);
+        if (++sw_n >= SW_RUN || rec[2] >> 16 >= SW_CUT) sw_end();
+    } else {
+        const uint32_t o = sw_find(rx, LINK_SYNC_N);
+        const int ok = o != 0xFFu && !sw_check(rx, link_n, o, LINK_SYNC_N, SW_PAT_N, sw_word(1, SW_PAT_N), LINK_T, x);
+        if (ok) sw_lag = o; else sw_res[2]++;
+        sw_ok = ok ? sw_ok + 1u : 0u;
+        if (sw_phase == 1u) {
+            uint32_t r04, r10, sb;
+            sw_cand(sw_i, &r04, &r10, &sb);
+            rec[0] = r04; rec[1] = r10 | sb << 16;
+            sw_set(r04, r10);
+            sw_phase = 2;
+        } else if (sw_ok >= SW_SETTLE) sw_phase = 1;
+        else if (++sw_wait > SW_WAIT) { sw_restart(); sw_wait = 0; }
+    }
+    sw_busy = 0;
+    sw_res[0] = sw_i < SW_N ? sw_i | sw_phase << 8 | sw_n << 12 : sw_res[0];
+    sw_res[3] = (sw_res[3] & 0xFFFFu) | sw_lag << 16;
+    if (sw_i >= SW_N) tx[1] = SW_HDR(0, 0, 0);            /* settling: the control processor counts nothing more */
+    else {
+        uint32_t r04, r10, sb;
+        sw_cand(sw_i, &r04, &r10, &sb);
+        tx[0] = SW_PAT_D; tx[1] = SW_HDR(sw_i, sw_phase, sb);
+        for (uint32_t i = 2; i < LINK_T; i++) tx[i] = sw_word(i, SW_PAT_D);
+        for (uint32_t i = 0; i < link_n; i += 4) REG(RAW_RX + i) = SW_FILL * 0x01010101u;
+    }
     return 1;
-}
-static void spi_end(uint32_t v, uint32_t state) {
-    spi_set(SPI_RES[SPI_N] = v);
-    SPI_RES[SPI_N + 1] = state;
-    spi_i = SPI_N; spi_quiet = 8;                         /* until the control processor's last pattern frames are in */
-}
-static void spi_sweep(void) {                             /* before each exchange: check the last one, fill the next */
-    if (spi_i == SPI_N) { if (spi_quiet) spi_quiet--; return; }
-    if (!spi_on) {
-        spi_n = link_lag == 0xFFFFFFFFu ? 0u : spi_n + 1u;
-        if (spi_n < SPI_WARM) return;
-        spi_on = spi_quiet = spi_resync = 1; spi_n = 0;
-    }
-    int ok = spi_frame_ok();
-    spi_resync = !ok;
-    if (spi_n <= SPI_SETTLE && !ok) {
-        spi_n = 0;
-        if (++spi_stall > 16u * SPI_SETTLE) { spi_end(GP5_SPI1_CLOCK, 0xFEu); return; }
-    }
-    if (spi_n > SPI_SETTLE) spi_err += !ok;
-    if (spi_n == SPI_SETTLE) { spi_set(spi_try[spi_i]); spi_err = spi_stall = spi_wire = 0; spi_ctl0 = spi_ctl; }
-    if (spi_n > SPI_SETTLE && (spi_n == SPI_SETTLE + SPI_RUN || spi_err > 31u || spi_ctl - spi_ctl0 > 31u)) {
-        uint32_t c = spi_ctl - spi_ctl0, w = spi_wire / 64u;
-        SPI_RES[spi_i] = spi_try[spi_i] | (spi_err > 31u ? 31u : spi_err) << 10 | (c > 31u ? 31u : c) << 15 |
-                         (w > 4095u ? 4095u : w) << 20;
-        spi_set(GP5_SPI1_CLOCK);
-        spi_n = 0;
-        if (++spi_i == SPI_N) {
-            uint32_t best = 0;
-            for (uint32_t i = 1; i < SPI_N; i++)
-                if (!(SPI_RES[i] & 0xFFC00u) && SPI_RES[i] >> 20 && SPI_RES[i] >> 20 < SPI_RES[best] >> 20) best = i;
-            spi_end(spi_try[best], 0xFFu);
-            return;
-        }
-    } else spi_n++;
-    SPI_RES[SPI_N + 1] = spi_i | spi_n << 8;
-    volatile uint32_t *w = (volatile uint32_t *)(RAW_TX + 4u);
-    uint32_t x = (++spi_seq * 0x9E3779B9u + spi_err) | 1u;
-    w[0] = PAT_D; w[1] = spi_seq; w[2] = spi_err;
-    for (uint32_t i = 3; i < LINK_T; i++) w[i] = x = spi_xs(x);
-}
-static void spi_wire_poll(void) {                         /* main loop: has the exchange's last byte landed? */
-    if (!spi_wait) return;
-    uint32_t now = REG(0xE0001004u);
-    if (*(volatile uint8_t *)(RAW_RX + link_n - 1u) == SPI_MARK) { spi_seen = now; return; }
-    spi_wait = 0;
-    if (now - spi_seen < 1024u && spi_n > SPI_SETTLE && now - spi_t0 > spi_wire) spi_wire = now - spi_t0;
 }
 #endif
 static void spi1_block(void) {
     if (dsp_quiet) return;
     REG(SPI1 + 0x04) |= 0x1000u;                          /* stock 0x5768 */
-    if (REG(DMA0 + 0x20) & 0x2u) { ST[22]++; return; }    /* previous transfer still busy */
 #ifdef GP5_SPI_SWEEP
-    spi_sweep();
-    *(volatile uint8_t *)(RAW_RX + link_n - 1u) = SPI_MARK;
+    if (!sw_step(REG(DMA0 + 0x20) & 0x2u)) { ST[22]++; return; }
+#else
+    if (REG(DMA0 + 0x20) & 0x2u) { ST[22]++; return; }    /* previous transfer still busy */
 #endif
     REG(SPI1 + 0x04) &= ~0x1000u;                         /* stock 0x7dfc */
     REG(SPI1 + 0x08) = link_n;
@@ -353,10 +366,6 @@ static void spi1_block(void) {
     REG(DMA0 + 0x120) = 0x80020091u;
     REG(DMA0 + 0x28) = 0xFFu;                             /* clear done flags (polled design) */
     ST[21]++;
-#ifdef GP5_SPI_SWEEP
-    spi_t0 = spi_seen = REG(0xE0001004u);
-    spi_wait = spi_on && spi_i < SPI_N;
-#endif
 }
 #endif
 
@@ -455,9 +464,6 @@ static void cap_record(const int32_t *x) {
 #define SPI_QUIET 0
 #endif
 static int audio_poll(void) {
-#ifdef GP5_SPI_SWEEP
-    spi_wire_poll();
-#endif
     ST[18] = REG(ADMA + 0x1C);
     if (!REG(ADMA + 0x00)) return 0;
     uint32_t f = REG(ADMA + 0x04) & 0xFu;

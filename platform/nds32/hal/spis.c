@@ -105,3 +105,5 @@ int gp5_spis_cs_idle(void) { return (W(A_IN) & CS_BIT) != 0; }   /* chip select 
 
 uint32_t gp5_spis_flags(void) { return W(SPIS_CLR); }
 uint32_t gp5_spis_ch_status(int tx) { return W(CH(tx ? CH_TX : CH_RX) + 0x1C); }
+uint32_t gp5_spis_ctrl(void) { return W(SPIS_CTRL) & ~0x60u; }
+void gp5_spis_ctrl_set(uint32_t v) { W(SPIS_CTRL) = (W(SPIS_CTRL) & 0x60u) | (v & ~0x60u); }
