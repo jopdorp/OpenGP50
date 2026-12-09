@@ -48,7 +48,11 @@
  *  Flash: stock data, keep out        0x176000, 0x190000, 0x1F3000, 0x1FF000,   dump
  *                                     0x114000..0x1CFFFF (DSP assets, user IR)
  *  DSP program section 0x63           0xB874 bytes, XIP from 0x4400             dump; longer sections guessed
- *  Looper RAM                         0x29000000, 882,048 B used by stock        dump; physical size unknown
+ *  Looper RAM                         0x29000000, 1 MiB (aliased above it); ~18 measured; stock's DSP app sets
+ *                                     cycles a read, ~10 a write, any width.    nothing up for it (dump); cause
+ *                                     Reads come back one byte late: a byte or  of the late byte unknown
+ *                                     halfword at X holds X-1, an aligned word
+ *                                     0xFF then X..X+2
  *  USB                                stock 84EF:018A, loader 84EF:018B          measured
  *  Audio link, control SPI slave      A20..A23 (mux 0x400100F0 = 0x1812....),   dump (0x4945a -> SDK pin set 0x62a8c
  *                                     A23 chip select, DMA 0x4000D000 ch 4/5     option 1); measured (USB audio plays)
@@ -58,9 +62,12 @@
  *  Audio clock at 48 kHz              same two clock words as the GP-5           dump (0x785c); 44.1 measured
  *  Control low RAM 0x20000000..2FFF   free for .lowram (log, store)              guessed (same chip as the GP-5)
  *  Control flash chip, erase suspend  hal/flash.c 1.1 suspends erases            guessed (JEDEC id unread)
- *  DSP flash controller (SFI)         stock init 0x8ab0: +0x34 |= 8, +0x4C =    dump; meaning guessed (fetch cache
- *                                     0x40000, +0x34 = 0x400; ours: off unless   or prefetch); GP50_SFI_STOCK
- *                                     GP50_SFI_STOCK                            bench build
+ *  DSP flash controller (SFI)         stock init 0x8ab0: +0x34 |= 8, +0x4C =    measured: no effect on flash code
+ *                                     0x40000, +0x34 = 0x400; ours: off unless   or 0x29; GP50_SFI_STOCK bench
+ *                                     GP50_SFI_STOCK                            build
+ *  DSP flash read mode (SFI +0x30)    resident 0x20003000 (03 read), stock       measured: stock's mode runs flash
+ *                                     0x1A5EB404 (EB quad, 0x200003EC); ours:    code ~1.4x faster
+ *                                     the resident's
  *  Control chip DACs (DAC0/DACX)      stock clears 0x4002E05C bits 0,1,3 and     dump; GP50_DAC_OFF bench build
  *                                     0x4002E068 bit 0; ours: off only with flag */
 #ifndef GP5_BOARD_GP50_H
