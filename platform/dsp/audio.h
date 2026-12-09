@@ -179,9 +179,13 @@ static void spi1_take(void);
 static void link_take(void) {
     if (link_taken) return;
     link_taken = 1;
-    uint32_t t0 = REG(0xE0001004u);
-    while (REG(DMA0 + 0x20) & 0x3u)
+    const volatile uint8_t *r = (const volatile uint8_t *)RAW_RX;   /* the DMA's busy bit clears after a byte: wait */
+    uint32_t t0 = REG(0xE0001004u), o = 0;                          /* for the control processor's word after its last */
+    for (;; o = o < LINK_PAD ? o + 1u : 0u) {
+        const volatile uint8_t *w = r + o + 4u + 4u * LINK_T;
+        if (((uint32_t)w[0] | (uint32_t)w[1] << 8 | (uint32_t)w[2] << 16 | (uint32_t)w[3] << 24) == ~LINK_SYNC_N) break;
         if (REG(0xE0001004u) - t0 > 191900000u / GP5_SAMPLE_RATE * GP5_BLOCK) { ST[32]++; break; }
+    }
     spi1_take();
 }
 __attribute__((unused)) static const int32_t *gp5_link_in(void) { link_take(); return (const int32_t *)LINK_IN; }
@@ -289,7 +293,8 @@ static void spi1_block(void) {
     spi_sweep();
 #endif
 #ifdef GP5_LINK_PIPELINED
-    for (uint32_t i = 0; i < LINK_PAD + 4u; i += 4u) REG(RAW_RX + i) = 0;   /* no stale sync word for gp5_link_head */
+    for (uint32_t i = 0; i < LINK_PAD + 4u; i += 4u)      /* no stale sync or end word for gp5_link_head, link_take */
+        REG(RAW_RX + i) = 0, REG(RAW_RX + 4u + 4u * LINK_T + i) = 0;
 #endif
     REG(SPI1 + 0x04) &= ~0x1000u;                         /* stock 0x7dfc */
     REG(SPI1 + 0x08) = LINK_N;

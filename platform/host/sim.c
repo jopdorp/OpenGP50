@@ -49,7 +49,7 @@ volatile uint8_t gp5_link_now = 1;
 #define LINK_DELAY 3u
 #define LINK_RING (LINK_DELAY + 1u)
 #endif
-#define BLOCK 64u
+#define BLOCK GP5_BLOCK                      /* firmware.json audio.block */
 
 static uint32_t now_ms;
 uint32_t gp5_ms(void) { return now_ms; }
@@ -375,12 +375,12 @@ void sim_block(const int32_t *in, int32_t *out)
         if (!more) break;
     }
 
-    {   /* the tuner (1.1): the guitar at half the rate, as the DSP sends it; while it has the link, no firmware */
+    if (BLOCK == 64u) {   /* the tuner (1.1, 64-sample blocks): the guitar at half the rate, as the DSP sends it; while it has the link, no firmware */
         int32_t w32[GP5_TUNER_WORDS], o32[GP5_TUNER_WORDS];
         for (unsigned i = 0; i < GP5_TUNER_WORDS; i++) w32[i] = (in[2 * i] >> 1) + (in[2 * i + 1] >> 1);
         tuning = gp5_tuner_link(w32, o32, GP5_TUNER_WORDS);
         if (tuning || !link_cb) gp5_link_blocks++;
-    }
+    } else if (!link_cb) gp5_link_blocks++;
     if (tuning && dsp_ctl_tuner == 2u) for (unsigned i = 0; i < BLOCK; i++) l[i] = r[i] = in[i];   /* the dry guitar */
     else if (tuning) { memset(l, 0, sizeof l); memset(r, 0, sizeof r); }
     else {
