@@ -45,6 +45,7 @@ static __attribute__((unused)) unsigned gp5_vfmt(char *o, unsigned max, const ch
         case 'X': n = gp5__put_u(o, n, max, va_arg(ap, uint32_t), 16, 1, width, pad, 0); break;
         case 'c': o[n++] = (char)va_arg(ap, int); break;
         case 's': { const char *s = va_arg(ap, const char *); if (!s) s = "(null)"; while (*s && n + 1 < max) o[n++] = *s++; break; }
+#ifndef GP5_FMT_NO_FLOAT
         case 'f': {
             double d = va_arg(ap, double);
             uint32_t scale = 1, ip, fp;
@@ -59,6 +60,7 @@ static __attribute__((unused)) unsigned gp5_vfmt(char *o, unsigned max, const ch
             if (prec && n + 1 < max) { o[n++] = '.'; n = gp5__put_u(o, n, max, fp, 10, 0, prec, '0', 0); }
             break;
         }
+#endif
         case '%': o[n++] = '%'; break;
         case 0: f--; break;
         default: o[n++] = '%'; if (n + 1 < max) o[n++] = *f; break;

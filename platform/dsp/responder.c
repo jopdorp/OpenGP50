@@ -142,6 +142,7 @@ static void uart_put(uint8_t b) {
 }
 
 static void send_frame(const uint8_t *payload, uint32_t n);
+#define GP5_FMT_NO_FLOAT                            /* no %f here: it pulls in the double-precision library (3 KB of the DSP's flash) */
 #include "gp5_fmt.h"
 #include <stdarg.h>
 static void gp5_log(const char *fmt, ...) {         /* gp5_dsp.h: a log line as frame 0x4F10 [cmd][len][text] */
