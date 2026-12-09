@@ -181,7 +181,7 @@ static void spi1_init(void) {
     REG(DMA0 + 0x224) = 0x22u;
     REG(DMA0 + 0x28) = 0xFFu;
     REG(DMA0 + 0x24) = 1u;
-    REG(SPI1 + 0x04) = 0x000CC110u;
+    REG(SPI1 + 0x04) = 0x000CC100u;                       /* the clock takes only with bit 4 off (image 40's sweep) */
     REG(SPI1 + 0x10) = GP5_SPI1_CLOCK;
     REG(SPI1 + 0x08) = LINK_N;
     REG(SPI1 + 0x04) = 0x000CC110u;
