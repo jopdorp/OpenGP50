@@ -29,6 +29,8 @@
 
 int gp50_expression_read_raw(unsigned *value) { (void)value; return 0; }
 int gp50_expression_set_range(unsigned heel, unsigned toe) { return gp50_expression_range_valid(heel, toe); }
+void gp50_jack_dual(int on) { (void)on; }
+void gp50_ring_led(unsigned ring, unsigned rgb) { (void)ring; (void)rgb; }
 #endif
 #include "gp5_tuner.h"
 #include "live.h"

@@ -48,6 +48,7 @@ enum { GP50_BUTTON_DRUM, GP50_BUTTON_EXIT, GP50_BUTTON_GLOBAL, GP50_BUTTON_SAVE,
 void fw_gp50_encoder_turn(unsigned encoder, int detents);
 void fw_gp50_button(unsigned button, int down);
 void fw_gp50_expression(unsigned value);  /* EXP/FS jack in expression mode, 0..255 */
+void fw_gp50_jack_ring(unsigned raw);     /* the jack's ring, 0..4095, every other poll while gp50_jack_dual is on */
 #endif
 void fw_storage_changed(void);            /* the computer changed this firmware's files or store records: read them again */
 /* A firmware without params.h sends settings to the DSP through fw_take / fw_setting_count / fw_dsp_ready and gives
@@ -79,6 +80,8 @@ typedef struct {
 gp50_status_t gp50_status(void);    /* cached readings, no ADC wait */
 int gp50_expression_read_raw(unsigned *value);                  /* 1 if a physical ADC sample is available */
 int gp50_expression_set_range(unsigned heel, unsigned toe);    /* effective ADC bounds, in RAM only */
+void gp50_jack_dual(int on);                                    /* 1: also read the ring, as stock's Dual FS mode */
+void gp50_ring_led(unsigned ring, unsigned rgb);               /* footswitch A / B ring: R 1, G 2, B 4; 0xFF: gp5_led's */
 #endif
 unsigned gp5_knob(void);                  /* the volume knob, 0..255 (filtered) */
 void gp5_level_own(int own);              /* 1: the firmware sets the output level (gp5_level_set); 0 (the default):
