@@ -290,10 +290,11 @@ static void sw_set(uint32_t r04, uint32_t r10) {
     REG(SPI1 + 0x04) = c;
 }
 static void sw_restart(void) {
-    if (!sw_res[SW_SNAP + 3]) {                           /* the first stall, as the registers read */
-        const uint32_t a[5] = { SPI1 + 0x04, SPI1 + 0x08, DMA0 + 0x20, DMA0 + 0x100, DMA0 + 0x114 };
-        for (uint32_t i = 0; i < 5; i++) sw_res[SW_SNAP + 3 + i] = REG(a[i]);
-    }
+    static const uint32_t a[] = { SPI1, SPI1 + 0x04, SPI1 + 0x08, SPI1 + 0x0C, SPI1 + 0x14, DMA0, DMA0 + 0x04,
+                                  DMA0 + 0x20, DMA0 + 0x100, DMA0 + 0x110, DMA0 + 0x114, DMA0 + 0x120, DMA0 + 0x130,
+                                  DMA0 + 0x134 };
+    if (sw_phase == 2u && !sw_res[SW_SNAP + 4])           /* a candidate's first stall, as the registers read */
+        for (uint32_t i = 0; i < sizeof a / sizeof a[0]; i++) sw_res[SW_SNAP + 3 + i] = REG(a[i]);
     spi1_init();
     sw_res[3]++;
     if (++sw_tries > 4u) { sw_i = SW_N; sw_res[0] = 0xFEu; spi_quiet = 8; }
@@ -322,7 +323,7 @@ static int sw_step(uint32_t busy) {
         sw_on = spi_quiet = 1; sw_n = 0;
     } else if (busy || REG(SPI1 + 0x08)) {
         if (++sw_busy < 8u) return 0;
-        if (sw_phase == 2u) rec[1] |= 1u << 31;
+        if (sw_phase == 2u) rec[1] |= 1u << 31 | (REG(SPI1 + 0x08) / 8u > 127u ? 127u : REG(SPI1 + 0x08) / 8u) << 24;
         sw_restart();
         if (sw_phase == 2u) sw_end();
     } else if (sw_phase == 2u && sw_skip) sw_skip--;
@@ -354,6 +355,8 @@ static int sw_step(uint32_t busy) {
         tx[0] = SW_PAT_D; tx[1] = SW_HDR(sw_i, sw_phase, sb);
         for (uint32_t i = 2; i < LINK_T; i++) tx[i] = sw_word(i, SW_PAT_D);
         for (uint32_t i = 0; i < link_n; i += 4) REG(RAW_RX + i) = SW_FILL * 0x01010101u;
+        REG(DMA0 + 0x100) &= ~1u;                         /* channels start afresh: one left armed short ran on */
+        REG(DMA0 + 0x120) &= ~1u;
     }
     return 1;
 }

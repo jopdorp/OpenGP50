@@ -3,7 +3,8 @@
  * After 3 s of link the DSP (audio.h) runs SW_N candidate settings in turn: its SPI-1 +0x04 / +0x10, or a bit of the
  * control processor's SPI slave control (audio_link.c). Both sides send fixed frames [sync][marker][header][pattern]
  * and check every frame they receive byte for byte. Per candidate and side a record of SW_REC words:
- *   [0] SPI-1 +0x04 (control side: the DSP's header)  [1] SPI-1 +0x10 | slave bit + 1 << 16 | stalled << 31
+ *   [0] SPI-1 +0x04 (control side: the DSP's header)  [1] SPI-1 +0x10 | slave bit + 1 << 16 |
+ *   SPI-1 +0x08 / 8 when it stalled << 24 | stalled << 31
  *   [2] good frames | bad frames << 16  [3] first bad word (0 = sync) | sync seen at (0xFF none) << 16 |
  *   frames with nothing received << 24  [4..11] the first bad frame XOR what was expected, from its first bad word.
  * The XOR tells a bit shift (sampling phase) from zeros or repeats (a slave that ran dry) and byte shifts (overrun).
@@ -17,7 +18,7 @@
 #define SW_N       51u
 #define SW_REC     12u
 #define SW_SNAP    (4u + SW_N * SW_REC)
-#define SW_WORDS   (SW_SNAP + 8u)
+#define SW_WORDS   (SW_SNAP + 20u)
 #define SW_FILL    0xEEu                           /* receive buffers before each exchange */
 /* the DSP's header: candidate, phase (0 settling on stock, 1 the next exchange runs the candidate, 2 running it), the
  * slave bit + 1 the candidate flips (0 none) */
