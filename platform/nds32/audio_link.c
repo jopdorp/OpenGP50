@@ -39,6 +39,30 @@ volatile uint32_t gp5_link_t_in, gp5_link_t_out;     /* cycle counter at the han
 volatile uint32_t gp5_link_cycles, gp5_link_worst;   /* the firmware's on_block: cycles last block, worst (7E 14) */
 static void (*on_block)(const int32_t *in, int32_t *out);
 volatile uint32_t gp5_link_blocks, gp5_link_early, gp5_link_failed, gp5_link_lost, gp5_link_lag;
+#ifdef GP5_SPI_SWEEP
+/* The DSP's SPI-1 clock sweep (platform/dsp/audio.h): while its frames carry PAT_D, the words both ways are a known
+ * pattern, [marker][sequence][errors seen][xorshift of the two before], on_block() and USB audio pause, and this side
+ * counts the DSP's frames that are missing, out of order or wrong. */
+#define PAT_D 0x5EED5A17u
+#define PAT_N 0x5EED5A71u
+static uint32_t pat_on, pat_seq, pat_last, pat_err, pat_resync;
+static uint32_t pat_xs(uint32_t x) { x ^= x << 13; x ^= x >> 17; return x ^ x << 5; }
+static int link_pattern(const uint32_t *w, uint32_t *out)  /* w: 0 when the DSP's sync word was missing */
+{
+    uint32_t x, i;
+    int ok;
+    if (w ? w[0] != PAT_D : !pat_on) return (int)(pat_on = 0);
+    ok = w && (!pat_on || pat_resync || w[1] == pat_last + 1u);
+    x = w ? (w[1] * 0x9E3779B9u + w[2]) | 1u : 0u;
+    for (i = 3; ok && i < LINK_T; i++) ok = w[i] == (x = pat_xs(x));
+    if (ok) pat_last = w[1]; else pat_err++;
+    pat_resync = !ok; pat_on = 1;
+    x = (++pat_seq * 0x9E3779B9u + pat_err) | 1u;
+    out[0] = PAT_N; out[1] = pat_seq; out[2] = pat_err;
+    for (i = 3; i < LINK_T; i++) out[i] = x = pat_xs(x);
+    return 1;
+}
+#endif
 
 static const int32_t *find_words(const int32_t *raw)       /* the words after the DSP's sync word, or 0 */
 {
@@ -138,23 +162,28 @@ void gp5_link_irq(void)
         resync = !in;
         if (!in) { for (i = 0; i < LINK_T; i++) in_copy[i] = 0; in = in_copy; gp5_link_lost++; }
         ev.sync = (uint8_t)!resync;
+#ifdef GP5_SPI_SWEEP
+        const int pattern = link_pattern(resync ? 0 : (const uint32_t *)in, (uint32_t *)tx[k] + 1);
+#else
+        const int pattern = 0;
+#endif
         if (lk_state < 2) {
             lk_ring[lk_pos] = ev; lk_pos = (lk_pos + 1u) % LK_N;
             lk_bad = resync ? lk_bad + 1u : 0u;
             if (lk_state == 0 && lk_bad >= 2u && gp5_link_blocks > 2000u) { lk_state = 1; lk_after = LK_N / 2u; }
             else if (lk_state == 1 && !--lk_after) lk_state = 2;
         }
-        if (gp5_tuner_link(in, tx[k] + 1, LINK_T)) {           /* the tuner has the link (1.1): no on_block, and */
+        if (!pattern && gp5_tuner_link(in, tx[k] + 1, LINK_T)) {  /* the tuner has the link (1.1): no on_block, and */
             for (i = 0; i < LINK_T; i++) in_copy[i] = 0;          /* nothing recorded from the guitar it was sent */
             in = in_copy;
-        } else if (on_block) {
+        } else if (!pattern && on_block) {
             uint32_t c0 = __nds32__mfsr(NDS32_SR_PFMC0);          /* its cycles, for the load report (7E 14) */
             on_block(in, tx[k] + 1);
             gp5_link_cycles = __nds32__mfsr(NDS32_SR_PFMC0) - c0;
             if (gp5_link_cycles > gp5_link_worst && gp5_link_blocks > 100u) gp5_link_worst = gp5_link_cycles;
         }
 #ifdef GP5_USB_AUDIO
-        usb_audio_link_block(in, tx[k] + 1, t0);              /* after the firmware: its recorded block is in */
+        if (!pattern) usb_audio_link_block(in, tx[k] + 1, t0); /* after the firmware: its recorded block is in */
 #endif
     }
     LINES(tx[k], NDS32_CCTL_L1D_VA_WB);

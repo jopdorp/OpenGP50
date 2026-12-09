@@ -143,6 +143,7 @@ static uint32_t link_buf[2u * LINK_NW + 2u * LINK_T] __attribute__((section(".la
 #endif
 #define SPI_RX      LINK_IN
 static uint32_t link_lag = 0xFFFFFFFFu;  /* bytes before the sync word in the last exchange (0xFFFFFFFF = none) */
+static uint32_t link_n = LINK_N;         /* bytes in the next exchange */
 #ifndef GP5_SPI1_CLOCK
 #define GP5_SPI1_CLOCK 0x3EAu            /* SPI-1 +0x10 as stock sets it: about 8 MHz (191 DSP cycles a byte) */
 #endif
@@ -226,36 +227,92 @@ static void spi1_quiet(void) {
     REG(SPI1 + 0x04) = 0x00021000u;
 }
 #ifdef GP5_SPI_SWEEP
-/* SPI-1 clock sweep (1.2 bench, firmware.json audio.spi_sweep): the stock +0x10 value's field is not documented, so
- * each candidate below runs for 2 s (after 0.5 s back on stock to let both sides find each other again) and is
- * scored by the exchanges without the control processor's sync word and by the wire time, timed every 32nd exchange
- * by waiting for it. A candidate with more than 50 misses is cut short. Then the fastest one with no misses stays.
- * Results (command 0x7F0F): one word per candidate, value | misses (to 255) << 12 | wire cycles / 64 << 20;
- * then the chosen value and the state (candidate index, 0xFF done). */
-static const uint16_t spi_try[] = { 0x3EA, 0x3E9, 0x3E8, 0x3E6, 0x3E4, 0x3E2, 0x3E0, 0x2EA, 0x1EA, 0x0EA, 0x3DA, 0x3CA,
-                                    0x3AA, 0x36A };
+/* SPI-1 clock sweep (1.2 bench, firmware.json audio.spi_sweep). Stock writes +0x10 = 0x3EA from a table and its fields
+ * are not documented, so each value below is timed and checked on the wire. Once the link has run in sync for 3 s,
+ * both sides send a known pattern instead of the firmware's words, [marker][sequence][errors seen][xorshift of the
+ * two before] (audio_link.c answers in kind), and fw_process() and USB audio pause with the outputs silent. Each value
+ * runs SPI_RUN exchanges after SPI_SETTLE clean ones on stock; a frame with its sync word, marker, sequence or any
+ * word wrong is an error, counted on each side. The wire time runs from arming the DMA to the last received byte
+ * landing (a marker byte overwritten), watched from the main loop: DMA0 +0x20, polled before, clears within a byte.
+ * Results (0x7F0F): per value value | DSP-side errors (to 31) << 10 | control-side errors (to 31) << 15 | worst wire
+ * cycles / 64 << 20, then the fastest clean value, which stays, and the state (value index | exchanges << 8; 0xFF
+ * done, 0xFE given up: stock never ran clean). */
+#ifdef GP5_LINK_PIPELINED
+#error "spi_sweep checks a frame before the next exchange starts: not with link_pipelined"
+#endif
+#define PAT_D      0x5EED5A17u
+#define PAT_N      0x5EED5A71u
+#define SPI_WARM   (3u * GP5_SAMPLE_RATE / GP5_BLOCK)
+#define SPI_SETTLE 256u
+#define SPI_RUN    10240u
+#define SPI_MARK   0xA5u                                  /* the control processor's frame ends in zero padding */
+static const uint16_t spi_try[] = { 0x3EA, 0x2EA, 0x1EA, 0x3FA, 0x3CA, 0x3E8, 0x3E7, 0x3E6, 0x3E5, 0x3E4, 0x3E3, 0x3E2,
+                                    0x3E1, 0x3E0 };
 #define SPI_N   (sizeof spi_try / sizeof spi_try[0])
 #define SPI_RES ((volatile uint32_t *)&ST[46])            /* ST[46..59], then the chosen value and the state */
-static uint32_t spi_i, spi_n, spi_miss0, spi_wire;
-static void spi_sweep(void) {
-    const uint32_t per_s = GP5_SAMPLE_RATE / GP5_BLOCK, settle = per_s / 2u, run = 2u * per_s;
-    if (spi_i >= SPI_N) return;
-    if (spi_n == settle) { REG(SPI1 + 0x10) = spi_try[spi_i]; spi_miss0 = ST[23]; spi_wire = 0; }
-    uint32_t miss = spi_n > settle ? ST[23] - spi_miss0 : 0;
-    if (spi_n > settle && (miss > 50u || spi_n >= settle + run)) {
-        SPI_RES[spi_i] = spi_try[spi_i] | (miss > 255u ? 255u : miss) << 12 | (spi_wire / 64u > 4095u ? 4095u : spi_wire / 64u) << 20;
-        REG(SPI1 + 0x10) = GP5_SPI1_CLOCK;
+static uint32_t spi_i, spi_n, spi_stall, spi_seq, spi_last, spi_err, spi_ctl, spi_ctl0, spi_wire, spi_t0, spi_seen;
+static uint8_t spi_on, spi_resync, spi_wait, spi_quiet;  /* spi_quiet: fw_process() pauses */
+static uint32_t spi_xs(uint32_t x) { x ^= x << 13; x ^= x >> 17; return x ^ x << 5; }
+static void spi_set(uint32_t v) {                         /* off (+0x04 bit 4, set last by stock), clock, on */
+    uint32_t c = REG(SPI1 + 0x04);
+    REG(SPI1 + 0x04) = c & ~0x10u;
+    REG(SPI1 + 0x10) = v;
+    REG(SPI1 + 0x04) = c;
+}
+static int spi_frame_ok(void) {
+    const volatile uint32_t *w = (const volatile uint32_t *)LINK_IN;
+    uint32_t x = (w[1] * 0x9E3779B9u + w[2]) | 1u;
+    if (link_lag == 0xFFFFFFFFu || w[0] != PAT_N || (!spi_resync && w[1] != spi_last + 1u)) return 0;
+    for (uint32_t i = 3; i < LINK_T; i++) if (w[i] != (x = spi_xs(x))) return 0;
+    spi_last = w[1]; spi_ctl = w[2];
+    return 1;
+}
+static void spi_end(uint32_t v, uint32_t state) {
+    spi_set(SPI_RES[SPI_N] = v);
+    SPI_RES[SPI_N + 1] = state;
+    spi_i = SPI_N; spi_quiet = 8;                         /* until the control processor's last pattern frames are in */
+}
+static void spi_sweep(void) {                             /* before each exchange: check the last one, fill the next */
+    if (spi_i == SPI_N) { if (spi_quiet) spi_quiet--; return; }
+    if (!spi_on) {
+        spi_n = link_lag == 0xFFFFFFFFu ? 0u : spi_n + 1u;
+        if (spi_n < SPI_WARM) return;
+        spi_on = spi_quiet = spi_resync = 1; spi_n = 0;
+    }
+    int ok = spi_frame_ok();
+    spi_resync = !ok;
+    if (spi_n <= SPI_SETTLE && !ok) {
+        spi_n = 0;
+        if (++spi_stall > 16u * SPI_SETTLE) { spi_end(GP5_SPI1_CLOCK, 0xFEu); return; }
+    }
+    if (spi_n > SPI_SETTLE) spi_err += !ok;
+    if (spi_n == SPI_SETTLE) { spi_set(spi_try[spi_i]); spi_err = spi_stall = spi_wire = 0; spi_ctl0 = spi_ctl; }
+    if (spi_n > SPI_SETTLE && (spi_n == SPI_SETTLE + SPI_RUN || spi_err > 31u || spi_ctl - spi_ctl0 > 31u)) {
+        uint32_t c = spi_ctl - spi_ctl0, w = spi_wire / 64u;
+        SPI_RES[spi_i] = spi_try[spi_i] | (spi_err > 31u ? 31u : spi_err) << 10 | (c > 31u ? 31u : c) << 15 |
+                         (w > 4095u ? 4095u : w) << 20;
+        spi_set(GP5_SPI1_CLOCK);
         spi_n = 0;
         if (++spi_i == SPI_N) {
             uint32_t best = 0;
             for (uint32_t i = 1; i < SPI_N; i++)
-                if (!(SPI_RES[i] >> 12 & 0xFFu) && SPI_RES[i] >> 20 && SPI_RES[i] >> 20 < SPI_RES[best] >> 20) best = i;
-            REG(SPI1 + 0x10) = SPI_RES[SPI_N] = spi_try[best];
+                if (!(SPI_RES[i] & 0xFFC00u) && SPI_RES[i] >> 20 && SPI_RES[i] >> 20 < SPI_RES[best] >> 20) best = i;
+            spi_end(spi_try[best], 0xFFu);
+            return;
         }
-        SPI_RES[SPI_N + 1] = spi_i == SPI_N ? 0xFFu : spi_i;
-        return;
-    }
-    spi_n++;
+    } else spi_n++;
+    SPI_RES[SPI_N + 1] = spi_i | spi_n << 8;
+    volatile uint32_t *w = (volatile uint32_t *)(RAW_TX + 4u);
+    uint32_t x = (++spi_seq * 0x9E3779B9u + spi_err) | 1u;
+    w[0] = PAT_D; w[1] = spi_seq; w[2] = spi_err;
+    for (uint32_t i = 3; i < LINK_T; i++) w[i] = x = spi_xs(x);
+}
+static void spi_wire_poll(void) {                         /* main loop: has the exchange's last byte landed? */
+    if (!spi_wait) return;
+    uint32_t now = REG(0xE0001004u);
+    if (*(volatile uint8_t *)(RAW_RX + link_n - 1u) == SPI_MARK) { spi_seen = now; return; }
+    spi_wait = 0;
+    if (now - spi_seen < 1024u && spi_n > SPI_SETTLE && now - spi_t0 > spi_wire) spi_wire = now - spi_t0;
 }
 #endif
 static void spi1_block(void) {
@@ -264,23 +321,21 @@ static void spi1_block(void) {
     if (REG(DMA0 + 0x20) & 0x2u) { ST[22]++; return; }    /* previous transfer still busy */
 #ifdef GP5_SPI_SWEEP
     spi_sweep();
+    *(volatile uint8_t *)(RAW_RX + link_n - 1u) = SPI_MARK;
 #endif
     REG(SPI1 + 0x04) &= ~0x1000u;                         /* stock 0x7dfc */
-    REG(SPI1 + 0x08) = LINK_N;
-    REG(DMA0 + 0x114) = LINK_N;
+    REG(SPI1 + 0x08) = link_n;
+    REG(DMA0 + 0x114) = link_n;
     REG(DMA0 + 0x108) = SPI1;   REG(DMA0 + 0x10C) = RAW_RX;
     REG(DMA0 + 0x100) = 0x800200C1u;
-    REG(DMA0 + 0x134) = LINK_N;
+    REG(DMA0 + 0x134) = link_n;
     REG(DMA0 + 0x128) = RAW_TX; REG(DMA0 + 0x12C) = SPI1;
     REG(DMA0 + 0x120) = 0x80020091u;
     REG(DMA0 + 0x28) = 0xFFu;                             /* clear done flags (polled design) */
     ST[21]++;
 #ifdef GP5_SPI_SWEEP
-    if (spi_i < SPI_N && spi_n > GP5_SAMPLE_RATE / GP5_BLOCK / 2u && !(spi_n & 31u)) {
-        uint32_t t0 = REG(0xE0001004u), dt = 0;
-        while ((REG(DMA0 + 0x20) & 0x3u) && (dt = REG(0xE0001004u) - t0) < 2u * 191900000u / GP5_SAMPLE_RATE * GP5_BLOCK) {}
-        if (dt > spi_wire) spi_wire = dt;
-    }
+    spi_t0 = spi_seen = REG(0xE0001004u);
+    spi_wait = spi_on && spi_i < SPI_N;
 #endif
 }
 #endif
@@ -374,7 +429,15 @@ static void cap_record(const int32_t *x) {
  * half straight to the finished output half (it plays one block later). Returns 1 per block. */
 #define GUITAR(i) BOARD_GUITAR(inL[i], inR[i])
 #define LEVEL_GLIDE 4096                                       /* Q16 level per block */
+#ifdef GP5_SPI_SWEEP
+#define SPI_QUIET spi_quiet
+#else
+#define SPI_QUIET 0
+#endif
 static int audio_poll(void) {
+#ifdef GP5_SPI_SWEEP
+    spi_wire_poll();
+#endif
     ST[18] = REG(ADMA + 0x1C);
     if (!REG(ADMA + 0x00)) return 0;
     uint32_t f = REG(ADMA + 0x04) & 0xFu;
@@ -439,7 +502,7 @@ static int audio_poll(void) {
             spi1_block();
 #endif
 #endif
-            if (tuning) for (int i = 0; i < (int)GP5_BLOCK; i++) { bl[i] = 0; br[i] = 0; }
+            if (tuning || SPI_QUIET) for (int i = 0; i < (int)GP5_BLOCK; i++) { bl[i] = 0; br[i] = 0; }
             else fw_process(blk, bl, br);
 #ifdef TUNER_ON
             tuner_fade(bl, br, blk);
@@ -448,7 +511,7 @@ static int audio_poll(void) {
 #ifdef GP5_LINK_PIPELINED
             link_take();                                       /* the computer's playback rides the same exchange */
 #endif
-            usb_audio_block(bl, br);
+            if (!SPI_QUIET) usb_audio_block(bl, br);
 #endif
 #ifdef TUNER_ON
             if (tuning) {                                      /* after USB audio's words: these win */
