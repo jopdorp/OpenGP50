@@ -7,7 +7,7 @@
  *   [2] good frames | bad frames << 16  [3] first bad word (0 = sync) | sync seen at (0xFF none) << 16 |
  *   frames with nothing received << 24  [4..11] the first bad frame XOR what was expected, from its first bad word.
  * The XOR tells a bit shift (sampling phase) from zeros or repeats (a slave that ran dry) and byte shifts (overrun).
- * Results: SW_WORDS words, 4 of state, then the records. */
+ * Results: SW_WORDS words, 4 of state, the records, then SW_SNAP registers the DSP read (audio.h). */
 #ifndef GP5_SPI_SWEEP_H
 #define GP5_SPI_SWEEP_H
 #include <stdint.h>
@@ -16,7 +16,8 @@
 #define SW_PAT_N   0x5EED5A71u                     /* the control processor's */
 #define SW_N       51u
 #define SW_REC     12u
-#define SW_WORDS   (4u + SW_N * SW_REC)
+#define SW_SNAP    (4u + SW_N * SW_REC)
+#define SW_WORDS   (SW_SNAP + 8u)
 #define SW_FILL    0xEEu                           /* receive buffers before each exchange */
 /* the DSP's header: candidate, phase (0 settling on stock, 1 the next exchange runs the candidate, 2 running it), the
  * slave bit + 1 the candidate flips (0 none) */
