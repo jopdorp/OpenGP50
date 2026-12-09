@@ -39,6 +39,14 @@ volatile uint32_t gp5_link_t_in, gp5_link_t_out;     /* cycle counter at the han
 volatile uint32_t gp5_link_cycles, gp5_link_worst;   /* the firmware's on_block: cycles last block, worst (7E 14) */
 static void (*on_block)(const int32_t *in, int32_t *out);
 volatile uint32_t gp5_link_blocks, gp5_link_early, gp5_link_failed, gp5_link_lost, gp5_link_lag;
+#ifdef GP5_USB_ON_DEMAND
+/* USB audio's words only while the computer streams (platform/dsp/audio.h): otherwise an exchange stops before them.
+ * What this run works out goes out two exchanges on, and its sync word's low bit tells the DSP whether the exchange
+ * after that has them, which this side arms two runs on: idle[] keeps that choice per buffer, rx_idle[] the one
+ * armed. */
+#define BYTES_IDLE (4u + GP5_USB_PLAY_AT * 4u + PAD)
+static uint8_t idle[2], rx_idle[2];
+#endif
 #ifdef GP5_SPI_SWEEP
 /* The DSP's SPI-1 clock sweep (platform/dsp/audio.h): while its frames carry PAT_D, the words both ways are a known
  * pattern, [marker][sequence][errors seen][xorshift of the two before], on_block() and USB audio pause, and this side
@@ -115,7 +123,12 @@ static void link_rearm(int32_t *send, lk_ev_t *ev)
     if (resync) wait_gap();
     ev->cs_arm = (uint8_t)gp5_spis_cs_idle();
     if (!ev->cs_arm) gp5_link_mid++;
+#ifdef GP5_USB_ON_DEMAND
+    rx_idle[cur] = idle[cur ^ 1u];
+    gp5_spis_rearm(send, rx[cur], rx_idle[cur] ? BYTES_IDLE : BYTES);
+#else
     gp5_spis_rearm(send, rx[cur], BYTES);
+#endif
 }
 
 void gp5_link_irq(void)
@@ -162,6 +175,9 @@ void gp5_link_irq(void)
         resync = !in;
         if (!in) { for (i = 0; i < LINK_T; i++) in_copy[i] = 0; in = in_copy; gp5_link_lost++; }
         ev.sync = (uint8_t)!resync;
+#ifdef GP5_USB_ON_DEMAND
+        if (rx_idle[k]) { for (i = 0; i < LINK_T; i++) in_copy[i] = i < GP5_USB_PLAY_AT ? in[i] : 0; in = in_copy; }
+#endif
 #ifdef GP5_SPI_SWEEP
         const int pattern = link_pattern(resync ? 0 : (const uint32_t *)in, (uint32_t *)tx[k] + 1);
 #else
@@ -186,6 +202,10 @@ void gp5_link_irq(void)
         if (!pattern) usb_audio_link_block(in, tx[k] + 1, t0); /* after the firmware: its recorded block is in */
 #endif
     }
+#ifdef GP5_USB_ON_DEMAND
+    idle[k] = !usb_audio_get_interface(USB_AUDIO_IF_PLAY) && !usb_audio_get_interface(USB_AUDIO_IF_REC);
+    tx[k][0] = (int32_t)(idle[k] ? SYNC_N - 1u : SYNC_N);
+#endif
     LINES(tx[k], NDS32_CCTL_L1D_VA_WB);
 #ifdef GP5_LINK_PIPELINED
     if (gp5_link_now) link_rearm(tx[k], &ev);                 /* what was just worked out goes in the next exchange */
@@ -203,6 +223,9 @@ static void link_arm(void)                         /* (re)start the exchanges fr
     LINES(rx[0], NDS32_CCTL_L1D_VA_WBINVAL); LINES(rx[1], NDS32_CCTL_L1D_VA_WBINVAL);
     LINES(tx[0], NDS32_CCTL_L1D_VA_WB); LINES(tx[1], NDS32_CCTL_L1D_VA_WB);
     cur = 0; waiting = 0; resync = 0; gp5_link_failed = 0;
+#ifdef GP5_USB_ON_DEMAND
+    idle[0] = idle[1] = rx_idle[0] = rx_idle[1] = 0;
+#endif
     gp5_spis_init();
     /* Lowest priority: a heavy on_block() can take most of a block, and the 1 ms tick (0) and the DSP link's
      * receive (2, a 4-byte FIFO that overruns after ~80 us) must be able to interrupt it. The handler re-arms

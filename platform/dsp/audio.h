@@ -144,6 +144,19 @@ static uint32_t link_buf[2u * LINK_NW + 2u * LINK_T] __attribute__((section(".la
 #define SPI_RX      LINK_IN
 static uint32_t link_lag = 0xFFFFFFFFu;  /* bytes before the sync word in the last exchange (0xFFFFFFFF = none) */
 static uint32_t link_n = LINK_N;         /* bytes in the next exchange */
+#ifdef GP5_USB_ON_DEMAND
+/* USB audio's words only while the computer streams (firmware.json audio.usb_on_demand, 1.2 bench): they end the
+ * exchange, and the low bit of the control processor's sync word says whether the next exchange carries them (set)
+ * or stops before them. Words not sent read as 0. */
+#if GP5_USB_PLAY_AT + GP5_BLOCK != LINK_T || (defined(GP5_USB_REC_AT) && GP5_USB_REC_AT != GP5_USB_PLAY_AT) || \
+    defined(GP5_LINK_PIPELINED)
+#error "usb_on_demand needs USB audio's words at the end of the link, and no link_pipelined"
+#endif
+#define LINK_N_IDLE (4u + GP5_USB_PLAY_AT * 4u + LINK_PAD)
+#define SYNC_N_LOW(b) ((b) | 1u)
+#else
+#define SYNC_N_LOW(b) (b)
+#endif
 #ifndef GP5_SPI1_CLOCK
 #define GP5_SPI1_CLOCK 0x3EAu            /* SPI-1 +0x10 as stock sets it: about 8 MHz (191 DSP cycles a byte) */
 #endif
@@ -207,7 +220,7 @@ static void spi1_take(void) {                             /* before fw_process()
     volatile uint8_t *d = (volatile uint8_t *)LINK_IN;
     uint32_t o;
     for (o = 0; o <= LINK_PAD; o++)
-        if (r[o] == (uint8_t)LINK_SYNC_N && r[o + 1] == (uint8_t)(LINK_SYNC_N >> 8) &&
+        if (SYNC_N_LOW(r[o]) == (uint8_t)LINK_SYNC_N && r[o + 1] == (uint8_t)(LINK_SYNC_N >> 8) &&
             r[o + 2] == (uint8_t)(LINK_SYNC_N >> 16) && r[o + 3] == (uint8_t)(LINK_SYNC_N >> 24)) break;
     if (o > LINK_PAD) {
         for (uint32_t i = 0; i < LINK_T; i++) REG(LINK_IN + 4u * i) = 0;
@@ -215,8 +228,15 @@ static void spi1_take(void) {                             /* before fw_process()
         return;
     }
     link_lag = o;
-    if (!(o & 3u)) for (uint32_t i = 0; i < LINK_T; i++) REG(LINK_IN + 4u * i) = REG(RAW_RX + o + 4u + 4u * i);
-    else for (uint32_t i = 0; i < LINK_T * 4u; i++) d[i] = r[o + 4u + i];
+#ifdef GP5_USB_ON_DEMAND
+    const uint32_t nw = link_n == LINK_N ? LINK_T : GP5_USB_PLAY_AT;
+    link_n = r[o] & 1u ? LINK_N : LINK_N_IDLE;
+#else
+    const uint32_t nw = LINK_T;
+#endif
+    if (!(o & 3u)) for (uint32_t i = 0; i < nw; i++) REG(LINK_IN + 4u * i) = REG(RAW_RX + o + 4u + 4u * i);
+    else for (uint32_t i = 0; i < nw * 4u; i++) d[i] = r[o + 4u + i];
+    for (uint32_t i = nw; i < LINK_T; i++) REG(LINK_IN + 4u * i) = 0;
 }
 /* Before a hand-over (0x7F05): SPI-1 back to the state of a firmware without the link (control 0x21000, as measured)
  * and its two DMA channels off, so the wires to the control processor are as the factory loader expects them. */
