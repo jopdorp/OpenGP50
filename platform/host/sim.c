@@ -315,7 +315,7 @@ void sim_control(enum sim_control control, int value)
             para_down = 0;
         }
         break;
-    case SIM_PARA: if (!gp5_tuner_shown()) fw_para_turn(value); break;
+    case SIM_PARA: if (!gp5_tuner_shown()) { para_held |= para_down; fw_para_turn(value); } break;
     case SIM_VOLUME: knob = (unsigned)(value < 0 ? 0 : value > 255 ? 255 : value); break;
 #ifdef GP50_BOARD
     case SIM_LEFT: case SIM_MIDDLE: case SIM_RIGHT:

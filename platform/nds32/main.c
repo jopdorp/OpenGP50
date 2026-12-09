@@ -915,7 +915,7 @@ static void monitor(void)
         det = enc >> BOARD_PARA_DETENT_SHIFT;
         if ((ab == 3 || ab == 0) && det != ldet) {
             midi_send(0xB0, 16, (uint8_t)(det & 0x7F));
-            if (!gp5_tuner_shown()) fw_para_turn(det - ldet);
+            if (!gp5_tuner_shown()) { para_held |= lpara; fw_para_turn(det - ldet); }   /* a turn while pushed: no click, no hold */
             ldet = det;
         }
 

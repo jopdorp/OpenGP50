@@ -41,7 +41,7 @@ void fw_para_down(void);                  /* the PARA knob pushed / let go */
 void fw_para_up(void);
 void fw_para_click(void);                 /* ... a push let go before 0.6 s (called just before fw_para_up) */
 void fw_para_hold(void);                  /* ... held for 0.6 s (called once while it is still held; no click follows) */
-void fw_para_turn(int detents);           /* PARA turned, +/- clicks */
+void fw_para_turn(int detents);           /* PARA turned, +/- clicks; turned while pushed: no click or hold follows */
 #ifdef GP50_BOARD
 enum { GP50_ENCODER_LEFT, GP50_ENCODER_MIDDLE, GP50_ENCODER_RIGHT };
 enum { GP50_BUTTON_DRUM, GP50_BUTTON_EXIT, GP50_BUTTON_GLOBAL, GP50_BUTTON_SAVE, GP50_BUTTON_FS2 };
