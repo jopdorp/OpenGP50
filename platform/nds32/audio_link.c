@@ -294,6 +294,7 @@ static void link_arm(void)                         /* (re)start the exchanges fr
 #endif
     for (i = 0; i < BUFW; i++) { rx[0][i] = rx[1][i] = 0; tx[0][i] = tx[1][i] = 0; }
     tx[0][0] = tx[1][0] = (int32_t)SYNC_N;
+    tx[0][1 + LINK_T] = tx[1][1 + LINK_T] = (int32_t)~SYNC_N;   /* after the words: the DSP knows they are all in */
     LINES(rx[0], NDS32_CCTL_L1D_VA_WBINVAL); LINES(rx[1], NDS32_CCTL_L1D_VA_WBINVAL);
     LINES(tx[0], NDS32_CCTL_L1D_VA_WB); LINES(tx[1], NDS32_CCTL_L1D_VA_WB);
     cur = 0; waiting = 0; resync = 0; gp5_link_failed = 0;

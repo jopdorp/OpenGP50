@@ -23,7 +23,7 @@ FIELDS = {"id": str, "name": str, "version": str, "author": str, "url": str, "li
           "usb_audio": (bool, dict)}
 REQUIRED = ("id", "name", "version")
 AUDIO = {"sample_rate": (44100, 48000), "link_words": None, "link_early": (False, True), "link": (False, True),
-         "block": (16, 32, 48, 64), "link_pipelined": (False, True), "spi_clock": None, "spi_sweep": (False, True),
+         "block": (16, 24, 32, 48, 64), "link_pipelined": (False, True), "spi_clock": None, "spi_sweep": (False, True),
          "usb_on_demand": (False, True)}
 CONTROL = {"mhz": (288, 320)}
 LINK_WORDS_MAX = 264                                     # the most measured to run reliably (48 kHz, 2026-11-16)

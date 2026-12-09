@@ -29,6 +29,8 @@
 
 int gp50_expression_read_raw(unsigned *value) { (void)value; return 0; }
 int gp50_expression_set_range(unsigned heel, unsigned toe) { return gp50_expression_range_valid(heel, toe); }
+void gp50_jack_dual(int on) { (void)on; }
+void gp50_ring_led(unsigned ring, unsigned rgb) { (void)ring; (void)rgb; }
 #endif
 #include "gp5_tuner.h"
 #include "live.h"
@@ -41,8 +43,15 @@ int gp5_params_set_outside(unsigned id, int32_t value);
 int gp5_params_store_changed(uint32_t id);
 #endif
 
-#define LINK_DELAY 3u                                /* blocks from the control half's words to the DSP's fw_process */
-#define BLOCK 64u
+#ifdef GP5_LINK_PIPELINED                            /* blocks from the control half's words to the DSP's fw_process */
+volatile uint8_t gp5_link_now = 1;
+#define LINK_DELAY (gp5_link_now ? 1u : 2u)
+#define LINK_RING 3u
+#else
+#define LINK_DELAY 3u
+#define LINK_RING (LINK_DELAY + 1u)
+#endif
+#define BLOCK GP5_BLOCK                      /* firmware.json audio.block */
 
 static uint32_t now_ms;
 uint32_t gp5_ms(void) { return now_ms; }
@@ -256,7 +265,7 @@ static void exchange(unsigned words, uint32_t block, int32_t *ctl_in, int32_t *c
     memcpy(ctl_in, dsp_link(1), words * 4u);
     memset(ctl_out, 0, 512u * 4u);
     link_cb(ctl_in, ctl_out);
-    memcpy(delay[block % (LINK_DELAY + 1u)], ctl_out, words * 4u);
+    memcpy(delay[block % LINK_RING], ctl_out, words * 4u);
     gp5_link_blocks++;
 }
 
@@ -335,7 +344,7 @@ void sim_control(enum sim_control control, int value)
 void sim_block(const int32_t *in, int32_t *out)
 {
     static int32_t l[BLOCK], r[BLOCK];
-    static int32_t ctl_in[512], ctl_out[512], delay[LINK_DELAY + 1][512], zero[512];
+    static int32_t ctl_in[512], ctl_out[512], delay[LINK_RING][512], zero[512];
     static int32_t g_now;
 
     while (next_tick <= now_ms) {
@@ -368,16 +377,16 @@ void sim_block(const int32_t *in, int32_t *out)
         if (!more) break;
     }
 
-    {   /* the tuner (1.1): the guitar at half the rate, as the DSP sends it; while it has the link, no firmware */
+    if (BLOCK == 64u) {   /* the tuner (1.1, 64-sample blocks): the guitar at half the rate, as the DSP sends it; while it has the link, no firmware */
         int32_t w32[GP5_TUNER_WORDS], o32[GP5_TUNER_WORDS];
         for (unsigned i = 0; i < GP5_TUNER_WORDS; i++) w32[i] = (in[2 * i] >> 1) + (in[2 * i + 1] >> 1);
         tuning = gp5_tuner_link(w32, o32, GP5_TUNER_WORDS);
         if (tuning || !link_cb) gp5_link_blocks++;
-    }
+    } else if (!link_cb) gp5_link_blocks++;
     if (tuning && dsp_ctl_tuner == 2u) for (unsigned i = 0; i < BLOCK; i++) l[i] = r[i] = in[i];   /* the dry guitar */
     else if (tuning) { memset(l, 0, sizeof l); memset(r, 0, sizeof r); }
     else {
-        if (link_cb) memcpy(dsp_link(0), blocks >= LINK_DELAY ? delay[(blocks - LINK_DELAY) % (LINK_DELAY + 1u)] : zero, words * 4u);
+        if (link_cb) memcpy(dsp_link(0), blocks >= LINK_DELAY ? delay[(blocks - LINK_DELAY) % LINK_RING] : zero, words * 4u);
         if (link_cb && early) { dsp_link_early(in); exchange(words, blocks, ctl_in, ctl_out, delay); }
         dsp_block(in, l, r);
     }

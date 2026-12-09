@@ -113,6 +113,10 @@ static __attribute__((unused)) uint32_t GP5_CYCLES_LAST, GP5_CYCLES_WORST, GP5_L
 static int32_t gp5_host_link[2][GP5_LINK_WORDS];                  /* no control processor here: words in stay 0 */
 static __attribute__((unused)) const int32_t *gp5_link_in(void) { return gp5_host_link[0]; }
 static __attribute__((unused)) int32_t *gp5_link_out(void) { return gp5_host_link[1]; }
+static __attribute__((unused)) const int32_t *gp5_link_head(uint32_t at, uint32_t tag)
+{
+    return (uint32_t)gp5_host_link[0][at] == tag ? gp5_host_link[0] : 0;
+}
 #undef GP5_LARGE
 #define GP5_LARGE
 #undef GP5_COLD

@@ -195,12 +195,41 @@ static void spi1_take(void);
 static void link_take(void) {
     if (link_taken) return;
     link_taken = 1;
-    uint32_t t0 = REG(0xE0001004u);
-    while (REG(DMA0 + 0x20) & 0x3u)
+    const volatile uint8_t *r = (const volatile uint8_t *)RAW_RX;   /* the DMA's busy bit clears after a byte: wait */
+    uint32_t t0 = REG(0xE0001004u), o = 0;                          /* for the control processor's word after its last */
+    for (;; o = o < LINK_PAD ? o + 1u : 0u) {
+        const volatile uint8_t *w = r + o + 4u + 4u * LINK_T;
+        if (((uint32_t)w[0] | (uint32_t)w[1] << 8 | (uint32_t)w[2] << 16 | (uint32_t)w[3] << 24) == ~LINK_SYNC_N) break;
         if (REG(0xE0001004u) - t0 > 191900000u / GP5_SAMPLE_RATE * GP5_BLOCK) { ST[32]++; break; }
+        uart_service();                                             /* the command link meanwhile (responder.c) */
+    }
     spi1_take();
 }
 __attribute__((unused)) static const int32_t *gp5_link_in(void) { link_take(); return (const int32_t *)LINK_IN; }
+/* The words before word `at` of this block's exchange as soon as word `at` reads `tag`, without waiting for the rest
+ * (a series stage on the control processor puts its answer first): copied into LINK_IN, 0 when they are not in by the
+ * time the wire brings that many bytes, plus a quarter. The DMA writes the bytes in order as they arrive. */
+static uint32_t link_t0;
+__attribute__((unused)) static const int32_t *gp5_link_head(uint32_t at, uint32_t tag) {
+    const volatile uint8_t *r = (const volatile uint8_t *)RAW_RX;
+    const uint32_t wait = (LINK_PAD + 8u + 4u * at) * 240u;     /* 192 DSP cycles a byte at stock's clock, + 1/4 */
+    uint32_t o = 0;
+    do {
+        for (; o <= LINK_PAD; o++)
+            if (r[o] == (uint8_t)LINK_SYNC_N && r[o + 1] == (uint8_t)(LINK_SYNC_N >> 8) &&
+                r[o + 2] == (uint8_t)(LINK_SYNC_N >> 16) && r[o + 3] == (uint8_t)(LINK_SYNC_N >> 24)) break;
+        if (o <= LINK_PAD) {
+            const volatile uint8_t *w = r + o + 4u + 4u * at;
+            if (((uint32_t)w[0] | (uint32_t)w[1] << 8 | (uint32_t)w[2] << 16 | (uint32_t)w[3] << 24) == tag) {
+                volatile uint8_t *d = (volatile uint8_t *)LINK_IN;
+                for (uint32_t i = 0; i < 4u * at; i++) d[i] = r[o + 4u + i];
+                return (const int32_t *)LINK_IN;
+            }
+        } else o = 0;
+        uart_service();
+    } while (REG(0xE0001004u) - link_t0 < wait);
+    return 0;
+}
 #else
 __attribute__((unused)) static const int32_t *gp5_link_in(void) { return (const int32_t *)LINK_IN; }
 #endif
@@ -429,6 +458,10 @@ static void spi1_block(void) {
     REG(DMA0 + 0x100) &= ~1u;                             /* channels start afresh: one left armed short ran on */
     REG(DMA0 + 0x120) &= ~1u;
 #endif
+#ifdef GP5_LINK_PIPELINED
+    for (uint32_t i = 0; i < LINK_PAD + 4u; i += 4u)      /* no stale sync or end word for gp5_link_head, link_take */
+        REG(RAW_RX + i) = 0, REG(RAW_RX + 4u + 4u * LINK_T + i) = 0;
+#endif
     REG(SPI1 + 0x04) &= ~0x1000u;                         /* stock 0x7dfc */
     REG(SPI1 + 0x08) = SW_LEN;
     REG(DMA0 + 0x114) = SW_LEN;
@@ -439,6 +472,9 @@ static void spi1_block(void) {
     REG(DMA0 + 0x128) = RAW_TX + SW_AT; REG(DMA0 + 0x12C) = SPI1;
     REG(DMA0 + 0x120) = 0x80020091u;
     REG(DMA0 + 0x28) = SW_SYNC;
+#ifdef GP5_LINK_PIPELINED
+    link_t0 = REG(0xE0001004u);
+#endif
 #ifdef GP5_SPI_SWEEP
     if (sw_sync != 0xFFu) sw_res[SW_SNAP + 67] = REG(DMA0 + 0x28);
 #endif
