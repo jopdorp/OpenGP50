@@ -19,6 +19,7 @@
 #define MUTE_OUTPUT_BIT (1u << 4)         /* 1 = main out muted: V1.0.5 sets it with its DSP mute (0x46400 + 0x46414) and
                                             clears it with the unmute (0x46420 + 0x4640a); cold and Run start muted */
 #define RING_LEDS 0x3f00u                 /* active low (cold 0x3f..): R 8/11, B 9/12, G 10/13, both rings alike */
+#define JACK_RING_OUTPUT (1u << 6)        /* ADC12 reads the jack's second (Dual FS) slot */
 
 static const uint8_t encoder_bits[] = { 4, 0, 2 };
 static const uint8_t button_bits[] = { 6, 7, 12, 13, 15 };
@@ -33,7 +34,9 @@ uint16_t gp50_control_input;
 static gp50_status_t status = { -1, -1, GP50_BT_OFF };
 static unsigned expression_raw, expression_filtered_q4, expression_last, expression_pending;
 static unsigned expression_heel, expression_toe = GP50_EXPRESSION_DEFAULT_TOE, expression_reported;
-static int expression_sampled, expression_remap;
+static int expression_sampled, expression_remap, jack_dual, jack_ring;
+static uint8_t ring_rgb[2] = { 0xFF, 0xFF };
+extern void fw_gp50_jack_ring(unsigned raw) __attribute__((weak));
 extern void fw_gp50_expression(unsigned value) __attribute__((weak));
 __attribute__((weak)) void fw_gp50_encoder_turn(unsigned encoder, int detents) { (void)encoder; (void)detents; }
 __attribute__((weak)) void fw_gp50_button(unsigned button, int down) { (void)button; (void)down; }
@@ -201,6 +204,12 @@ void board_leds(uint32_t colour)
     if (!(colour & 0x01000000u)) lit = colour ? bits[1] | bits[2] : bits[0];   /* GP5_LED_ON mint, bypass red */
     else for (unsigned i = 0; i < 3; i++)
         if (((colour >> (8 * i)) & 0xffu) >= 8u) lit |= bits[i];    /* no PWM on the chain: on from a quarter */
+    for (unsigned r = 0; r < 2; r++)
+        if (ring_rgb[r] != 0xFF) {
+            uint16_t mask = r ? 0x3800u : 0x0700u, own = 0;
+            for (unsigned i = 0; i < 3; i++) if (ring_rgb[r] >> i & 1u) own |= bits[i];
+            lit = (uint16_t)((lit & ~mask) | (own & mask));
+        }
     control_output = (uint16_t)((control_output | RING_LEDS) & ~lit);
 }
 
@@ -253,6 +262,9 @@ int gp50_expression_set_range(unsigned heel, unsigned toe)
     return 1;
 }
 
+void gp50_ring_led(unsigned ring, unsigned rgb) { if (ring < 2) ring_rgb[ring] = (uint8_t)rgb; }
+void gp50_jack_dual(int on) { jack_dual = on && fw_gp50_jack_ring; }
+
 static unsigned expression_value(unsigned raw)
 {
     if (raw <= expression_heel) return 0;
@@ -265,6 +277,10 @@ void gp50_expression_poll(void)
     if (!fw_gp50_expression) return;
     unsigned sample = (unsigned)gp5_adc_read(12);
     if (sample > GP50_EXPRESSION_MAX_RAW) return;
+    if (jack_ring || jack_dual) {               /* the output bit is shifted out before the next poll */
+        control_output = (uint16_t)(jack_ring ? control_output & ~JACK_RING_OUTPUT : control_output | JACK_RING_OUTPUT);
+        if ((jack_ring = !jack_ring) == 0) { fw_gp50_jack_ring(sample); return; }
+    }
     expression_raw = sample;
     if (!expression_sampled) {
         expression_filtered_q4 = sample << 4;
