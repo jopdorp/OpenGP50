@@ -53,16 +53,27 @@ void resp_main(void) __attribute__((noreturn, used));
 /* No C library: GCC lowers struct copies and zero-init to these calls. volatile pointers stop GCC
  * from turning the loops back into calls to themselves. */
 void *memset(void *d, int c, unsigned int n) {
+    if (!(((uintptr_t)d | n) & 3u)) {                 /* aligned: a word at a time (a byte loop costs ~10 cycles a byte) */
+        volatile uint32_t *w = d; uint32_t v = (uint8_t)c * 0x01010101u;
+        for (n /= 4u; n--;) *w++ = v;
+        return d;
+    }
     volatile uint8_t *p = d;
     while (n--) *p++ = (uint8_t)c;
     return d;
 }
 void *memcpy(void *d, const void *s, unsigned int n) {
+    if (!(((uintptr_t)d | (uintptr_t)s | n) & 3u)) {
+        volatile uint32_t *w = d; const volatile uint32_t *r = s;
+        for (n /= 4u; n--;) *w++ = *r++;
+        return d;
+    }
     volatile uint8_t *p = d; const volatile uint8_t *q = s;
     while (n--) *p++ = *q++;
     return d;
 }
 void *memmove(void *d, const void *s, unsigned int n) {
+    if (d <= s && !(((uintptr_t)d | (uintptr_t)s | n) & 3u)) return memcpy(d, s, n);   /* forward, a word at a time */
     volatile uint8_t *p = d; const volatile uint8_t *q = s;
     if (p <= q) while (n--) *p++ = *q++;
     else { p += n; q += n; while (n--) *--p = *--q; }

@@ -117,8 +117,9 @@ def main():
             m = manifest.load(inc.parent)                   # firmware.json: the settings come from it
             assert m, f"no {inc.parent}/firmware.json: OpenGP5 1.0 firmwares describe themselves there (docs/platform/api.md)"
             if a.gp50_raw:
-                if m["audio"]["sample_rate"] != 44100 or m["audio"]["link"]:
-                    ap.error("--gp50-raw requires 44.1 kHz and analog audio")
+                if m["audio"]["sample_rate"] != 44100 or (m["audio"]["link"] and os.environ.get("GP50_USB_AUDIO") != "1"):
+                    ap.error("--gp50-raw requires 44.1 kHz, and the audio link only with GP50_USB_AUDIO=1 (the pins USB "
+                             "audio proved)")
                 m = manifest.on_gp50(m)
             fw += manifest.flags(m, inc.parent) + [f"-I{inc.parent}"] + (["-DAUDIO_SPI1"] if m["audio"]["link"] or m.get("usb_audio") else [])
         srcs = [str(HERE / a.src)] + ([str(HERE / "gp5_math.c")] if a.src == "responder.c" else [])
