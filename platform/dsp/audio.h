@@ -59,7 +59,7 @@ static uint32_t link_clean;
 #define LAT_W 16u
 #define LAT_P 139400u                     /* above a 32-sample period (median 139,298, 139,232..139,440 measured): never drifts up */
 static struct {                                   /* as 0x7F0B reads it: a header, then the two rings, then the firmware's */
-    uint32_t n, hwm, hist[10], p, primask, iser0, iser1, lag_hwm, pump_hwm, pump_from, pump_to;
+    uint32_t n, hwm, hist[10], p, primask, iser0, lag_max, lag_hwm, pump_hwm, pump_from, pump_to;
     uint32_t first[16][2][LAT_W], last[16][2][LAT_W], extra[48];
 } lat;
 static uint32_t lat_rec[2][LAT_W], lat_cur, lat_t0, lat_lag, lat_poll_t, lat_gap, lat_from, lat_to, lat_done;
@@ -92,6 +92,7 @@ static RAM_CODE void lat_block(uint32_t *r, uint32_t dt, int late) {
         lat.hist[h < 6000u ? 0u : h >= 11000u ? 9u : 1u + (h - 6000u) / 625u]++;
         if (dt > lat.hwm) lat.hwm = dt;
         if (lat_lag + dt > lat.lag_hwm) lat.lag_hwm = lat_lag + dt;
+        if (lat_lag > lat.lag_max) lat.lag_max = lat_lag;
     }
     if (late && link_up) {
         uint32_t (*e)[LAT_W] = lat.last[lat.n % 16u];

@@ -274,7 +274,8 @@ static RAM_CODE void lat_dump(const uint8_t *p, uint32_t n) {
     uint8_t f[8 + 28] = { 0x0B, 0x7F, sizeof f, 0 };
     uint32_t from = n >= 8 ? get32(p + 4) : 0, k;
     __asm volatile("mrs %0, primask" : "=r"(lat.primask));
-    lat.iser0 = REG(0xE000E100u), lat.iser1 = REG(0xE000E104u);
+    lat.iser0 = REG(0xE000E100u) | REG(0xE000E104u);
+    if (from == 0xFFFFFFFFu) lat.hwm = lat.lag_max = lat.lag_hwm = lat.pump_hwm = 0;   /* [all ones]: the worst marks again */
     for (k = 0; k < 4; k++) f[4 + k] = (uint8_t)(from >> (8 * k));
     for (k = 0; k < 28; k++) f[8 + k] = from + k / 4 < sizeof lat / 4 ? (uint8_t)((&lat.n)[from + k / 4] >> (8 * (k % 4))) : 0;
     send_frame(f, sizeof f);
