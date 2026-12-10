@@ -97,14 +97,17 @@ def record_checks(text, reference, full, raw_dir=None):
     fallback = metric_value(text, "fallback")
     checks = [
         check("boot", late, reference.get("late")),
-        check("ten-patch-loads", late, reference.get("late")),
-        check("looper-record-play-overdub-knob-clear", late, reference.get("late")),
-        check("tuner-5s", late, reference.get("late")),
+        check("proving-patch", late, reference.get("late")),
         check("link-errors", link, reference.get("link_errors")),
         check("stack", stack, reference.get("stack_used")),
         check("fallback", fallback, reference.get("fallback")),
     ]
     if full:
+        checks += [
+            check("ten-patch-loads", late, reference.get("late")),
+            check("looper-record-play-overdub-knob-clear", late, reference.get("late")),
+            check("tuner-5s", late, reference.get("late")),
+        ]
         checks.append(check("staging-ten-patch-loads", late, reference.get("late")))
         checks.append(check("latency-unchanged", metric_value(text, "latency"), reference.get("latency")))
     return checks
@@ -173,13 +176,13 @@ def hardware_gate(args, selections, cost_table):
                 p = subprocess.run([sys.executable, str(hw), *map(str, command)],
                                    text=True, capture_output=True, env=env, check=False)
                 outputs += [p.stdout, p.stderr]
-        for command in (("looper", 1), ("looper", 2), ("looper", 1),
-                        ("knob", 0, 0, 0.5), ("looper", 5), ("status",),
-                        ("tuner", 1, 5), ("status",)):
-            p = subprocess.run([sys.executable, str(hw), *map(str, command)],
-                               text=True, capture_output=True, env=env, check=False)
-            outputs += [p.stdout, p.stderr]
         if args.mode == "full":
+            for command in (("looper", 1), ("looper", 2), ("looper", 1),
+                            ("knob", 0, 0, 0.5), ("looper", 5), ("status",),
+                            ("tuner", 1, 5), ("status",)):
+                p = subprocess.run([sys.executable, str(hw), *map(str, command)],
+                                   text=True, capture_output=True, env=env, check=False)
+                outputs += [p.stdout, p.stderr]
             for patch in TEN_LOADS:
                 p = subprocess.run([sys.executable, str(hw), "patch", str(patch)],
                                    text=True, capture_output=True, env=env, check=False)
