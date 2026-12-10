@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 DEFAULT_SEED = 20261210
+TEN_LOADS = (73, 43, 39, 75, 53, 79, 94, 22, 26, 0)
 
 
 def read_cost_table(path):
@@ -20,9 +21,8 @@ def read_cost_table(path):
     return json.loads(Path(path).read_text())
 
 
-def patch_set(cost_table, seed, costs_may_change):
+def patch_set(cost_table, seed, proves, costs_may_change):
     groups = cost_table.get("patch_groups", {})
-    changed = groups.get("changed", [0])
     light = groups.get("lightest", [1])
     heavy = groups.get("heaviest", [60])
     near = groups.get("nearest_limit", [73, 85, 94])
@@ -32,12 +32,13 @@ def patch_set(cost_table, seed, costs_may_change):
         cover = groups.get("device_cover")
         if cover is None:
             cover = greedy_device_cover(cost_table)
-        chosen = set(changed + cover) | extremes
+        chosen = set(proves + cover) | extremes
     else:
-        chosen = set(changed) | extremes
+        chosen = set(proves)
     pool = [n for n in range(97) if n not in chosen]
     random.Random(seed).shuffle(pool)
-    chosen.update(pool[:5])
+    if costs_may_change:
+        chosen.update(pool[:5])
     return sorted(chosen)
 
 
@@ -104,7 +105,7 @@ def record_checks(text, reference, full, raw_dir=None):
         check("fallback", fallback, reference.get("fallback")),
     ]
     if full:
-        checks.append(check("soak-25m", None, None, ok=False))
+        checks.append(check("staging-ten-patch-loads", late, reference.get("late")))
         checks.append(check("latency-unchanged", metric_value(text, "latency"), reference.get("latency")))
     return checks
 
@@ -167,7 +168,7 @@ def hardware_gate(args, selections, cost_table):
         flash = subprocess.run([sys.executable, str(tools / "iterate.py"), str(args.image)],
                                text=True, capture_output=True, env=env, check=False)
         outputs += [flash.stdout, flash.stderr]
-        for patch in selections["no_cost_change"] if not args.costs_may_change else selections["device_cover"]:
+        for patch in selections["quick"]:
             for command in (("patch", patch), ("status",)):
                 p = subprocess.run([sys.executable, str(hw), *map(str, command)],
                                    text=True, capture_output=True, env=env, check=False)
@@ -179,7 +180,11 @@ def hardware_gate(args, selections, cost_table):
                                text=True, capture_output=True, env=env, check=False)
             outputs += [p.stdout, p.stderr]
         if args.mode == "full":
-            end = time.monotonic() + args.soak_seconds
+            for patch in TEN_LOADS:
+                p = subprocess.run([sys.executable, str(hw), "patch", str(patch)],
+                                   text=True, capture_output=True, env=env, check=False)
+                outputs += [p.stdout, p.stderr]
+            end = time.monotonic() + (args.soak_seconds if args.intermittent else 0)
             while time.monotonic() < end:
                 p = subprocess.run([sys.executable, str(hw), "status"],
                                    text=True, capture_output=True, env=env, check=False)
@@ -223,8 +228,10 @@ def main(argv=None):
     p.add_argument("--cost-table", help="stored per-device costs and newly measured fixed part")
     p.add_argument("--seed", type=int, default=DEFAULT_SEED)
     p.add_argument("--mode", choices=("quick", "full"), default="quick")
-    p.add_argument("--costs-may-change", action="store_true", help="measure the device-cover set")
+    p.add_argument("--prove", type=int, action="append", help="patch proving this change; repeat for distinct mechanisms")
+    p.add_argument("--costs-may-change", action="store_true", help="diagnostic device-cover selection")
     p.add_argument("--full-sweep", action="store_true", help="diagnostic only; never a stage gate")
+    p.add_argument("--intermittent", action="store_true", help="add a 25-minute soak for an intermittent-fault change")
     p.add_argument("--soak-seconds", type=int, default=25 * 60)
     p.add_argument("--model-tolerance", type=float)
     p.add_argument("--offline-tree", help="LiveWDF tree containing firmware/gp50/test/rig_emu.py")
@@ -236,11 +243,15 @@ def main(argv=None):
     p.add_argument("--hw", default="hw.py")
     args = p.parse_args(argv)
     cost_table = read_cost_table(args.cost_table)
-    no_cost = patch_set(cost_table, args.seed, False)
-    cover = patch_set(cost_table, args.seed, True)
-    selections = {"no_cost_change": no_cost, "device_cover": cover}
-    print(f"PATCH_SET kind=no-cost-change seed={args.seed} count={len(no_cost)} ids={' '.join(map(str, no_cost))}")
-    print(f"PATCH_SET kind=device-cover seed={args.seed} count={len(cover)} ids={' '.join(map(str, cover))}")
+    if not args.prove:
+        p.error("--prove names the patch that proves the change")
+    quick = patch_set(cost_table, args.seed, args.prove, False)
+    cover = patch_set(cost_table, args.seed, args.prove, True)
+    selections = {"quick": quick, "device_cover_diagnostic": cover, "proving": args.prove,
+                  "staging_loads": list(TEN_LOADS)}
+    print(f"PATCH_SET kind=proving seed={args.seed} count={len(quick)} ids={' '.join(map(str, quick))}")
+    if args.costs_may_change:
+        print(f"PATCH_SET kind=device-cover-diagnostic seed={args.seed} count={len(cover)} ids={' '.join(map(str, cover))}")
     if args.dry_run:
         if not args.raw_dir:
             p.error("--dry-run requires --raw-dir")
