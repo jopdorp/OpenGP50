@@ -262,6 +262,19 @@ __attribute__((unused)) static void gp5_yield(void) { audio_run(); }
 #include "firmware.h"         /* firmwares/<name>/dsp/firmware.h, chosen by build.py --firmware */
 #endif
 
+#if defined(GP5_FIRMWARE) && defined(AUDIO_PASSTHROUGH)
+/* the late-block latch (audio.h): [from word u32] -> [cmd][len][from u32][7 words of lat] */
+static RAM_CODE void lat_dump(const uint8_t *p, uint32_t n) {
+    uint8_t f[8 + 28] = { 0x0B, 0x7F, sizeof f, 0 };
+    uint32_t from = n >= 8 ? get32(p + 4) : 0, k;
+    __asm volatile("mrs %0, primask" : "=r"(lat.primask));
+    lat.iser0 = REG(0xE000E100u), lat.iser1 = REG(0xE000E104u);
+    for (k = 0; k < 4; k++) f[4 + k] = (uint8_t)(from >> (8 * k));
+    for (k = 0; k < 28; k++) f[8 + k] = from + k / 4 < sizeof lat / 4 ? (uint8_t)((&lat.n)[from + k / 4] >> (8 * (k % 4))) : 0;
+    send_frame(f, sizeof f);
+}
+#endif
+
 static void handle(const uint8_t *p, uint32_t n) {
     uint32_t cmd = (uint32_t)p[0] | ((uint32_t)p[1] << 8);
 #ifdef AUDIO_LEVEL
@@ -349,21 +362,7 @@ static void handle(const uint8_t *p, uint32_t n) {
     }
 #endif
 #if defined(GP5_FIRMWARE) && defined(AUDIO_PASSTHROUGH)
-    case 0x7F0B: {                    /* late-block latch (audio.h): [from word u32] -> [cmd][len][from u32][7 words] of
-                                         n, worst block, histogram[10], P, PRIMASK, NVIC ISER0/1, then first[16], last[16] */
-        uint8_t f[8 + 28] = { 0x0B, 0x7F, sizeof f, 0 };
-        uint32_t from = n >= 8 ? get32(p + 4) : 0, primask, k;
-        __asm volatile("mrs %0, primask" : "=r"(primask));
-        for (k = 0; k < 4; k++) f[4 + k] = (uint8_t)(from >> (8 * k));
-        for (k = 0; k < 7; k++) {
-            uint32_t i = from + k, w = i == 0 ? lat_n : i == 1 ? lat_hwm : i < 12 ? lat_hist[i - 2] : i == 12 ? 191900000u / GP5_SAMPLE_RATE * GP5_BLOCK
-                       : i == 13 ? primask : i == 14 ? REG(0xE000E100u) : i == 15 ? REG(0xE000E104u)
-                       : i < 16 + 512 ? (&lat_first[0][0][0])[i - 16] : i < 16 + 1024 ? (&lat_last[0][0][0])[i - 528] : 0u;
-            for (uint32_t b = 0; b < 4; b++) f[8 + 4 * k + b] = (uint8_t)(w >> (8 * b));
-        }
-        send_frame(f, sizeof f);
-        break;
-    }
+    case 0x7F0B: lat_dump(p, n); break;   /* late-block latch (audio.h) */
 #endif
     case 0x7F04: {                    /* DSP load: [cmd][28][cycles last block][worst since boot][late blocks]
                                          [variables in use, bytes][GP5_LARGE in use, bytes] (1.0: the last two) */

@@ -42,23 +42,27 @@ int32_t gp5_param_values[GP5_NPARAMS];
 #endif
 
 #ifdef GP5_FIRMWARE
+#undef BOARD_CAPTURE                 /* its flash goes to the latch (the DSP's section is full) */
+#define BOARD_CAPTURE 0
 /* Late-block latch (experiment/gp50-late-latch): every block's section times and the state at its start go into
  * lat_rec; a late block keeps itself and the block before it, the first 16 and the last 16 (responder.c 0x7F0B). */
 #define LAT_W 16u
-static uint32_t lat_rec[2][LAT_W], lat_first[16][2][LAT_W], lat_last[16][2][LAT_W], lat_hist[10];
-static uint32_t lat_n, lat_hwm, lat_cur, lat_t0, lat_t_end;
-static void lat_block(uint32_t *r, uint32_t dt, int late) {
-    uint32_t P = 191900000u / GP5_SAMPLE_RATE * GP5_BLOCK, h = dt < 400000u ? dt * 10000u / P : 99999u;
-    lat_hist[h < 6000u ? 0u : h >= 11000u ? 9u : 1u + (h - 6000u) / 625u]++;
-    if (dt > lat_hwm) lat_hwm = dt;
+static struct {                                   /* as 0x7F0B reads it: a header, then the two rings */
+    uint32_t n, hwm, hist[10], p, primask, iser0, iser1, first[16][2][LAT_W], last[16][2][LAT_W];
+} lat;
+static uint32_t lat_rec[2][LAT_W], lat_cur, lat_t0, lat_t_end;
+static RAM_CODE void lat_block(uint32_t *r, uint32_t dt, int late) {   /* code RAM: the DSP's flash section is full */
+    uint32_t h = dt < 400000u ? dt * 10000u / lat.p : 99999u;
+    lat.hist[h < 6000u ? 0u : h >= 11000u ? 9u : 1u + (h - 6000u) / 625u]++;
+    if (dt > lat.hwm) lat.hwm = dt;
     for (uint32_t i = 0; i < 4u; i++) r[2u + i] = gp5_blk[i] ? gp5_blk[i] - r[0] : 0u;
     r[14] |= gp5_blk[GP5_BLK_LOOPER];
     r[15] = gp5_blk[GP5_BLK_LOOPMEM];
     if (late) {
-        uint32_t (*e)[LAT_W] = lat_last[lat_n % 16u];
+        uint32_t (*e)[LAT_W] = lat.last[lat.n % 16u];
         for (uint32_t i = 0; i < LAT_W; i++) e[0][i] = lat_rec[lat_cur ^ 1u][i], e[1][i] = r[i];
-        if (lat_n < 16u) for (uint32_t i = 0; i < LAT_W; i++) lat_first[lat_n][0][i] = e[0][i], lat_first[lat_n][1][i] = r[i];
-        lat_n++;
+        if (lat.n < 16u) for (uint32_t i = 0; i < LAT_W; i++) lat.first[lat.n][0][i] = e[0][i], lat.first[lat.n][1][i] = r[i];
+        lat.n++;
     }
     lat_cur ^= 1u;
 }
@@ -466,6 +470,7 @@ static int audio_poll(void) {
         int32_t blk[GP5_BLOCK], bl[GP5_BLOCK], br[GP5_BLOCK];
         uint32_t t0 = REG(0xE0001004u);                        /* DWT cycle counter */
         uint32_t *lr = lat_rec[lat_cur], primask;
+        lat.p = 191900000u / GP5_SAMPLE_RATE * GP5_BLOCK;
         __asm volatile("mrs %0, primask" : "=r"(primask));
         lr[0] = t0; lr[8] = t0 - lat_t0; lr[9] = t0 - lat_t_end; lr[10] = lat_caller; lat_t0 = t0;
         lr[11] = REG(ACH_DESC[0] + 0x14u) & 0xFFu | (REG(ACH_DESC[2] + 0x14u) & 0xFFu) << 24;
