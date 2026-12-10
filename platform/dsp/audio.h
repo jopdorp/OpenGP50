@@ -41,6 +41,29 @@ int32_t gp5_param_values[GP5_NPARAMS];
 #endif
 #endif
 
+#ifdef GP5_FIRMWARE
+/* Late-block latch (experiment/gp50-late-latch): every block's section times and the state at its start go into
+ * lat_rec; a late block keeps itself and the block before it, the first 16 and the last 16 (responder.c 0x7F0B). */
+#define LAT_W 16u
+static uint32_t lat_rec[2][LAT_W], lat_first[16][2][LAT_W], lat_last[16][2][LAT_W], lat_hist[10];
+static uint32_t lat_n, lat_hwm, lat_cur, lat_t0, lat_t_end;
+static void lat_block(uint32_t *r, uint32_t dt, int late) {
+    uint32_t P = 191900000u / GP5_SAMPLE_RATE * GP5_BLOCK, h = dt < 400000u ? dt * 10000u / P : 99999u;
+    lat_hist[h < 6000u ? 0u : h >= 11000u ? 9u : 1u + (h - 6000u) / 625u]++;
+    if (dt > lat_hwm) lat_hwm = dt;
+    for (uint32_t i = 0; i < 4u; i++) r[2u + i] = gp5_blk[i] ? gp5_blk[i] - r[0] : 0u;
+    r[14] |= gp5_blk[GP5_BLK_LOOPER];
+    r[15] = gp5_blk[GP5_BLK_LOOPMEM];
+    if (late) {
+        uint32_t (*e)[LAT_W] = lat_last[lat_n % 16u];
+        for (uint32_t i = 0; i < LAT_W; i++) e[0][i] = lat_rec[lat_cur ^ 1u][i], e[1][i] = r[i];
+        if (lat_n < 16u) for (uint32_t i = 0; i < LAT_W; i++) lat_first[lat_n][0][i] = e[0][i], lat_first[lat_n][1][i] = r[i];
+        lat_n++;
+    }
+    lat_cur ^= 1u;
+}
+#endif
+
 static void audio_arm(uint32_t half) {
     for (uint32_t i = 0; i < 4; i++) {
         uint32_t d = ACH_DESC[i];
@@ -442,6 +465,14 @@ static int audio_poll(void) {
 #ifdef GP5_FIRMWARE
         int32_t blk[GP5_BLOCK], bl[GP5_BLOCK], br[GP5_BLOCK];
         uint32_t t0 = REG(0xE0001004u);                        /* DWT cycle counter */
+        uint32_t *lr = lat_rec[lat_cur], primask;
+        __asm volatile("mrs %0, primask" : "=r"(primask));
+        lr[0] = t0; lr[8] = t0 - lat_t0; lr[9] = t0 - lat_t_end; lr[10] = lat_caller; lat_t0 = t0;
+        lr[11] = REG(ACH_DESC[0] + 0x14u) & 0xFFu | (REG(ACH_DESC[2] + 0x14u) & 0xFFu) << 24;
+        lr[12] = (REG(DMA0 + 0x114u) & 0xFFFFu) | REG(DMA0 + 0x134u) << 16;
+        lr[13] = lat_cmd | (REG(DMA0 + 0x20u) & 3u) << 19 | (primask & 1u) << 21 | (REG(ADMA + 0x1C) & 0xFu) << 22 | lat_frames << 26;
+        lr[14] = 0; lat_frames = 0;
+        for (uint32_t i = 0; i < GP5_BLK_N; i++) gp5_blk[i] = 0;
         for (int i = 0; i < (int)GP5_BLOCK; i++) {
             int32_t m = GUITAR(i);
             uint32_t a = m < 0 ? (uint32_t)-m : (uint32_t)m;
@@ -475,8 +506,11 @@ static int audio_poll(void) {
             spi1_block();
 #endif
 #endif
+            lr[1] = REG(0xE0001004u) - t0;
+            lr[11] |= (REG(ACH_DESC[0] + 0x14u) & 0xFFu) << 8;
             if (tuning) for (int i = 0; i < (int)GP5_BLOCK; i++) { bl[i] = 0; br[i] = 0; }
             else fw_process(blk, bl, br);
+            lr[6] = REG(0xE0001004u) - t0;
 #ifdef TUNER_ON
             tuner_fade(bl, br, blk);
 #endif
@@ -512,7 +546,12 @@ static int audio_poll(void) {
         uint32_t dt = REG(0xE0001004u) - t0;
         ST[29] = dt;                                           /* core cycles for this block */
         if (dt > ST[30]) ST[30] = dt;                          /* worst block since boot */
-        if (REG(ADMA + 0x04) & 0xFu) ST[31]++;                 /* next block already done: too slow */
+        int late = (REG(ADMA + 0x04) & 0xFu) != 0;
+        if (late) ST[31]++;                                    /* next block already done: too slow */
+        lr[7] = dt;
+        lr[11] |= (REG(ACH_DESC[0] + 0x14u) & 0xFFu) << 16;
+        lat_block(lr, dt, late);
+        lat_t_end = REG(0xE0001004u);
 #else
         for (int i = 0; i < (int)GP5_BLOCK; i++) {
             int32_t m = GUITAR(i);

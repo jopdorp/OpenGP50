@@ -113,6 +113,7 @@ __attribute__((naked, noreturn)) void reset_handler(void) {
  * main loop, more than a 32-sample block leaves free, so the next block started late. */
 #define RAM_CODE __attribute__((section(".code_ram"), noinline))
 static void audio_run(void);
+static uint32_t lat_caller, lat_cmd, lat_frames;   /* the late-block latch's view of the main loop (audio.h) */
 static RAM_CODE uint8_t crc8(const uint8_t *p, uint32_t n) {
     static const uint8_t t[16] = { 0x00, 0x07, 0x0E, 0x09, 0x1C, 0x1B, 0x12, 0x15, 0x38, 0x3F, 0x36, 0x31, 0x24, 0x23, 0x2A, 0x2D };
     uint8_t c = 0;
@@ -216,6 +217,7 @@ static void log_frame(uint32_t cmd, const uint8_t *args, uint32_t nargs) {
 static uint8_t audio_on, audio_in;
 static __attribute__((noinline)) void audio_run(void) {
     if (!audio_on || audio_in) return;
+    lat_caller = (uint32_t)(uintptr_t)__builtin_return_address(0);
     audio_in = 1;
     audio_poll();
     audio_in = 0;
@@ -343,6 +345,23 @@ static void handle(const uint8_t *p, uint32_t n) {
         uint8_t r[4 + 64] = { 0x0F, 0x7F, 68, 0 };
         for (uint32_t i = 0; i < 64; i++) r[4 + i] = (uint8_t)(ST[46 + i / 4] >> (8 * (i % 4)));
         send_frame(r, sizeof r);
+        break;
+    }
+#endif
+#if defined(GP5_FIRMWARE) && defined(AUDIO_PASSTHROUGH)
+    case 0x7F0B: {                    /* late-block latch (audio.h): [from word u32] -> [cmd][len][from u32][7 words] of
+                                         n, worst block, histogram[10], P, PRIMASK, NVIC ISER0/1, then first[16], last[16] */
+        uint8_t f[8 + 28] = { 0x0B, 0x7F, sizeof f, 0 };
+        uint32_t from = n >= 8 ? get32(p + 4) : 0, primask, k;
+        __asm volatile("mrs %0, primask" : "=r"(primask));
+        for (k = 0; k < 4; k++) f[4 + k] = (uint8_t)(from >> (8 * k));
+        for (k = 0; k < 7; k++) {
+            uint32_t i = from + k, w = i == 0 ? lat_n : i == 1 ? lat_hwm : i < 12 ? lat_hist[i - 2] : i == 12 ? 191900000u / GP5_SAMPLE_RATE * GP5_BLOCK
+                       : i == 13 ? primask : i == 14 ? REG(0xE000E100u) : i == 15 ? REG(0xE000E104u)
+                       : i < 16 + 512 ? (&lat_first[0][0][0])[i - 16] : i < 16 + 1024 ? (&lat_last[0][0][0])[i - 528] : 0u;
+            for (uint32_t b = 0; b < 4; b++) f[8 + 4 * k + b] = (uint8_t)(w >> (8 * b));
+        }
+        send_frame(f, sizeof f);
         break;
     }
 #endif
@@ -482,13 +501,16 @@ void resp_main(void) {
                 continue;
             }
             if (rx_have < len) break;
-            if (crc8(buf + 4, len - 4u) == buf[0]) { ST[6]++; handle(buf + 4, len - 4u); }
+            lat_cmd = (uint32_t)buf[4] | (uint32_t)buf[5] << 8 | 1u << 16; lat_frames++;
+            if (crc8(buf + 4, len - 4u) == buf[0]) { ST[6]++; lat_cmd ^= 3u << 16; handle(buf + 4, len - 4u); }
             else ST[8]++;
+            lat_cmd = (lat_cmd & 0xFFFFu) | 4u << 16;
             for (uint32_t k = len; k < rx_have; k++) {     /* rx_have may grow inside a yield: read each pass */
                 buf[k - len] = buf[k];
                 if (!(k & 63u)) audio_run();
             }
             rx_have -= len;
+            lat_cmd &= 0xFFFFu;
             break;                                   /* one frame a pass: the next block is not held up by a queue */
         }
     }
