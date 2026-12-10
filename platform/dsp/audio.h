@@ -42,9 +42,12 @@ int32_t gp5_param_values[GP5_NPARAMS];
 #endif
 
 #ifdef AUDIO_SPI1
-static uint8_t link_up;               /* the control processor answered once: before that a block waits on the link for nothing */
+/* Late blocks count once the control processor exchanges steadily, 64 clean exchanges in a row (ST[33]: the block that
+ * armed the count, gp5_dsp.h GP5_LATE_ARMED): while it starts, a block waits on the link and plays nothing. */
+#define link_up ST[33]
+static uint32_t link_clean;
 #else
-#define link_up 1
+#define link_up 1u
 #endif
 #ifdef GP5_LATE_LATCH
 #undef BOARD_CAPTURE                 /* its flash goes to the latch (the DSP's section is full) */
@@ -229,6 +232,7 @@ static void spi1_init(void) {
 #ifdef GP5_SPI_SWEEP
     for (uint32_t i = 46; i < 62; i++) ST[i] = 0;
 #endif
+    link_up = 0;
 }
 /* The firmware's view (gp5_dsp.h, GP5_AUDIO_LINK): during fw_process() gp5_link_in() holds the words the control
  * processor sent in the exchange started after the previous block (zeros if its sync word was not found), and
@@ -247,7 +251,7 @@ static void link_take(void) {
     for (;; o = o < LINK_PAD ? o + 1u : 0u) {
         const volatile uint8_t *w = r + o + 4u + 4u * LINK_T;
         if (((uint32_t)w[0] | (uint32_t)w[1] << 8 | (uint32_t)w[2] << 16 | (uint32_t)w[3] << 24) == ~LINK_SYNC_N) break;
-        if (REG(0xE0001004u) - t0 > 191900000u / GP5_SAMPLE_RATE * GP5_BLOCK) { ST[32]++; break; }
+        if (REG(0xE0001004u) - t0 > 191900000u / GP5_SAMPLE_RATE * GP5_BLOCK) { ST[32]++; link_clean = 0; break; }
         uart_service();                                             /* the command link meanwhile (responder.c) */
     }
     spi1_take();
@@ -302,10 +306,11 @@ static void spi1_take(void) {                             /* before fw_process()
             r[o + 2] == (uint8_t)(LINK_SYNC_N >> 16) && r[o + 3] == (uint8_t)(LINK_SYNC_N >> 24)) break;
     if (o > LINK_PAD) {
         for (uint32_t i = 0; i < LINK_T; i++) REG(LINK_IN + 4u * i) = 0;
-        link_lag = 0xFFFFFFFFu; ST[23]++;                 /* exchanges without the sync word */
+        link_lag = 0xFFFFFFFFu; ST[23]++; link_clean = 0;  /* exchanges without the sync word */
         return;
     }
-    link_lag = o, link_up = 1;
+    link_lag = o;
+    if (!link_up && ++link_clean >= 64u) link_up = ST[13];
     if (!(o & 3u)) for (uint32_t i = 0; i < LINK_T; i++) REG(LINK_IN + 4u * i) = REG(RAW_RX + o + 4u + 4u * i);
     else for (uint32_t i = 0; i < LINK_T * 4u; i++) d[i] = r[o + 4u + i];
 }

@@ -118,9 +118,10 @@ static int32_t *gp5_link_out(void);
 #define GP5_CYCLES_LAST  (*(volatile uint32_t *)0x20007F74u)     /* core cycles of the last audio block */
 #define GP5_CYCLES_WORST (*(volatile uint32_t *)0x20007F78u)     /* worst block since boot */
 #define GP5_LATE_BLOCKS  (*(volatile uint32_t *)0x20007F7Cu)     /* blocks that finished after the next one was ready */
+#define GP5_LATE_ARMED   (*(volatile uint32_t *)0x20007F84u)     /* the block late blocks count from (0: not yet, audio.h) */
 #define GP5_CYCLE_COUNT() (*(volatile uint32_t *)0xE0001004u)    /* the core's cycle counter now: time code with it */
 #else                                                             /* tools/run_effect.py, on the computer */
-static __attribute__((unused)) uint32_t GP5_CYCLES_LAST, GP5_CYCLES_WORST, GP5_LATE_BLOCKS;
+static __attribute__((unused)) uint32_t GP5_CYCLES_LAST, GP5_CYCLES_WORST, GP5_LATE_BLOCKS, GP5_LATE_ARMED;
 #define GP5_CYCLE_COUNT() 0u                                       /* (no cycles counted on the computer) */
 static int32_t gp5_host_link[2][GP5_LINK_WORDS];                  /* no control processor here: words in stay 0 */
 static __attribute__((unused)) const int32_t *gp5_link_in(void) { return gp5_host_link[0]; }
