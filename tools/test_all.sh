@@ -25,6 +25,7 @@ run "manifest"                        python3 tools/test_manifest.py
 run "stack checks (both processors)"  python3 tools/test_stack_check.py
 run "gp5tool"                         python3 tools/test_gp5tool.py
 run "iterate (simulated pedal)"       python3 tools/test_iterate.py
+run "pedal session (lock, stop on failure)" python3 tools/test_gp50_session.py
 run "J7 nudge (simulated DSP)"        python3 tools/test_j7_nudge.py
 run "maths (gp5_math)"                python3 tools/test_gp5_math.py
 run "simulator"                       python3 tools/test_simulate.py

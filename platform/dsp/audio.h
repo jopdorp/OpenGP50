@@ -41,6 +41,72 @@ int32_t gp5_param_values[GP5_NPARAMS];
 #endif
 #endif
 
+#ifdef AUDIO_SPI1
+/* Late blocks count once the control processor exchanges steadily, 64 clean exchanges in a row (ST[33]: the block that
+ * armed the count, gp5_dsp.h GP5_LATE_ARMED): while it starts, a block waits on the link and plays nothing. */
+#define link_up ST[33]
+static uint32_t link_clean;
+#else
+#define link_up 1u
+#endif
+#ifdef GP5_LATE_LATCH
+#undef BOARD_CAPTURE                 /* its flash goes to the latch (the DSP's section is full) */
+#define BOARD_CAPTURE 0
+/* Late-block latch (firmware.json audio.late_latch): every block's section times and the state at its start go into
+ * lat_rec; a late block keeps itself and the block before it, the first 16 and the last 16 (responder.c 0x7F0B). Every
+ * poll notes the stretch of main loop before it, so a block's start lag can be told from where the loop was. The lag
+ * itself is estimated from the block starts: each start's distance past one period after the previous, never below 0. */
+#define LAT_W 16u
+#define LAT_P 139400u                     /* above a 32-sample period (median 139,298, 139,232..139,440 measured): never drifts up */
+static struct {                                   /* as 0x7F0B reads it: a header, then the two rings, then the firmware's */
+    uint32_t n, hwm, hist[10], p, primask, iser0, iser1, lag_hwm, pump_hwm, pump_from, pump_to;
+    uint32_t first[16][2][LAT_W], last[16][2][LAT_W], extra[48];
+} lat;
+static uint32_t lat_rec[2][LAT_W], lat_cur, lat_t0, lat_lag, lat_poll_t, lat_gap, lat_from, lat_to, lat_done;
+static RAM_CODE void lat_poll(uint32_t f) {
+    uint32_t now = REG(0xE0001004u);
+    lat_gap = now - lat_poll_t, lat_poll_t = now, lat_from = lat_to, lat_to = lat_caller;
+    if (f && !a_done) lat_done = now;
+    if (lat_gap > lat.pump_hwm && link_up) lat.pump_hwm = lat_gap, lat.pump_from = lat_from, lat.pump_to = lat_to;
+}
+static RAM_CODE uint32_t *lat_start(uint32_t t0) {
+    uint32_t *r = lat_rec[lat_cur], primask, x = lat_lag + (t0 - lat_t0);
+    __asm volatile("mrs %0, primask" : "=r"(primask));
+    lat.p = 191900000u / GP5_SAMPLE_RATE * GP5_BLOCK;
+    lat_lag = link_up && x > LAT_P ? x - LAT_P : 0u;
+    r[0] = t0, r[8] = lat_lag, r[9] = t0 - lat_done, r[10] = lat_caller, r[12] = lat_gap;
+    r[11] = (lat_from & 0x1FFFFu) | (REG(ACH_DESC[0] + 0x14u) & 0x7Fu) << 17;
+    r[13] = lat_cmd | (REG(0x40020020u) & 3u) << 19 | (primask & 1u) << 21 | (REG(ADMA + 0x1C) & 0xFu) << 22;
+    r[14] = 0, lat_t0 = t0;
+    for (uint32_t i = 0; i < GP5_BLK_N; i++) gp5_blk[i] = 0;
+    return r;
+}
+static RAM_CODE void lat_block(uint32_t *r, uint32_t dt, int late) {
+    uint32_t h = dt < 400000u ? dt * 10000u / lat.p : 99999u;
+    r[7] = dt;
+    r[11] |= (REG(ACH_DESC[0] + 0x14u) & 0x7Fu) << 24;
+    for (uint32_t i = 0; i < 4u; i++) r[2u + i] = gp5_blk[i] ? gp5_blk[i] - r[0] : 0u;
+    r[14] |= gp5_blk[GP5_BLK_LOOPER];
+    r[15] = gp5_blk[GP5_BLK_LOOPMEM];
+    if (link_up) {
+        lat.hist[h < 6000u ? 0u : h >= 11000u ? 9u : 1u + (h - 6000u) / 625u]++;
+        if (dt > lat.hwm) lat.hwm = dt;
+        if (lat_lag + dt > lat.lag_hwm) lat.lag_hwm = lat_lag + dt;
+    }
+    if (late && link_up) {
+        uint32_t (*e)[LAT_W] = lat.last[lat.n % 16u];
+        for (uint32_t i = 0; i < LAT_W; i++) e[0][i] = lat_rec[lat_cur ^ 1u][i], e[1][i] = r[i];
+        if (lat.n < 16u) for (uint32_t i = 0; i < LAT_W; i++) lat.first[lat.n][0][i] = e[0][i], lat.first[lat.n][1][i] = r[i];
+        lat.n++;
+    }
+    lat_cur ^= 1u;
+    lat_poll_t = REG(0xE0001004u);              /* the block is not a stretch of main loop */
+}
+#define LAT(x) x
+#else
+#define LAT(x)
+#endif
+
 static void audio_arm(uint32_t half) {
     for (uint32_t i = 0; i < 4; i++) {
         uint32_t d = ACH_DESC[i];
@@ -166,6 +232,7 @@ static void spi1_init(void) {
 #ifdef GP5_SPI_SWEEP
     for (uint32_t i = 46; i < 62; i++) ST[i] = 0;
 #endif
+    link_up = 0;
 }
 /* The firmware's view (gp5_dsp.h, GP5_AUDIO_LINK): during fw_process() gp5_link_in() holds the words the control
  * processor sent in the exchange started after the previous block (zeros if its sync word was not found), and
@@ -184,7 +251,7 @@ static void link_take(void) {
     for (;; o = o < LINK_PAD ? o + 1u : 0u) {
         const volatile uint8_t *w = r + o + 4u + 4u * LINK_T;
         if (((uint32_t)w[0] | (uint32_t)w[1] << 8 | (uint32_t)w[2] << 16 | (uint32_t)w[3] << 24) == ~LINK_SYNC_N) break;
-        if (REG(0xE0001004u) - t0 > 191900000u / GP5_SAMPLE_RATE * GP5_BLOCK) { ST[32]++; break; }
+        if (REG(0xE0001004u) - t0 > 191900000u / GP5_SAMPLE_RATE * GP5_BLOCK) { ST[32]++; link_clean = 0; break; }
         uart_service();                                             /* the command link meanwhile (responder.c) */
     }
     spi1_take();
@@ -239,10 +306,11 @@ static void spi1_take(void) {                             /* before fw_process()
             r[o + 2] == (uint8_t)(LINK_SYNC_N >> 16) && r[o + 3] == (uint8_t)(LINK_SYNC_N >> 24)) break;
     if (o > LINK_PAD) {
         for (uint32_t i = 0; i < LINK_T; i++) REG(LINK_IN + 4u * i) = 0;
-        link_lag = 0xFFFFFFFFu; ST[23]++;                 /* exchanges without the sync word */
+        link_lag = 0xFFFFFFFFu; ST[23]++; link_clean = 0;  /* exchanges without the sync word */
         return;
     }
     link_lag = o;
+    if (!link_up && ++link_clean >= 64u) link_up = ST[13];
     if (!(o & 3u)) for (uint32_t i = 0; i < LINK_T; i++) REG(LINK_IN + 4u * i) = REG(RAW_RX + o + 4u + 4u * i);
     else for (uint32_t i = 0; i < LINK_T * 4u; i++) d[i] = r[o + 4u + i];
 }
@@ -412,6 +480,7 @@ static void cap_record(const int32_t *x) {
 #define LEVEL_GLIDE 4096                                       /* Q16 level per block */
 static int audio_poll(void) {
     ST[18] = REG(ADMA + 0x1C);
+    LAT(lat_poll(REG(ADMA + 0x04) & 0xFu));
     if (!REG(ADMA + 0x00)) return 0;
     uint32_t f = REG(ADMA + 0x04) & 0xFu;
     if (!f) return 0;
@@ -442,6 +511,7 @@ static int audio_poll(void) {
 #ifdef GP5_FIRMWARE
         int32_t blk[GP5_BLOCK], bl[GP5_BLOCK], br[GP5_BLOCK];
         uint32_t t0 = REG(0xE0001004u);                        /* DWT cycle counter */
+        LAT(uint32_t *lr = lat_start(t0));
         for (int i = 0; i < (int)GP5_BLOCK; i++) {
             int32_t m = GUITAR(i);
             uint32_t a = m < 0 ? (uint32_t)-m : (uint32_t)m;
@@ -475,8 +545,10 @@ static int audio_poll(void) {
             spi1_block();
 #endif
 #endif
+            LAT(lr[1] = REG(0xE0001004u) - t0);
             if (tuning) for (int i = 0; i < (int)GP5_BLOCK; i++) { bl[i] = 0; br[i] = 0; }
             else fw_process(blk, bl, br);
+            LAT(lr[6] = REG(0xE0001004u) - t0);
 #ifdef TUNER_ON
             tuner_fade(bl, br, blk);
 #endif
@@ -511,8 +583,10 @@ static int audio_poll(void) {
 #endif
         uint32_t dt = REG(0xE0001004u) - t0;
         ST[29] = dt;                                           /* core cycles for this block */
-        if (dt > ST[30]) ST[30] = dt;                          /* worst block since boot */
-        if (REG(ADMA + 0x04) & 0xFu) ST[31]++;                 /* next block already done: too slow */
+        int late = (REG(ADMA + 0x04) & 0xFu) != 0;
+        if (link_up && dt > ST[30]) ST[30] = dt;               /* worst block since the link is up */
+        if (link_up && late) ST[31]++;                         /* next block already done: too slow */
+        LAT(lat_block(lr, dt, late));
 #else
         for (int i = 0; i < (int)GP5_BLOCK; i++) {
             int32_t m = GUITAR(i);

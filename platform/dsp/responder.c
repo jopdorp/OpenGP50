@@ -113,6 +113,9 @@ __attribute__((naked, noreturn)) void reset_handler(void) {
  * main loop, more than a 32-sample block leaves free, so the next block started late. */
 #define RAM_CODE __attribute__((section(".code_ram"), noinline))
 static void audio_run(void);
+#ifdef GP5_LATE_LATCH
+static uint32_t lat_caller, lat_cmd;   /* the late-block latch's view of the main loop (audio.h): the last frame's command */
+#endif
 static RAM_CODE uint8_t crc8(const uint8_t *p, uint32_t n) {
     static const uint8_t t[16] = { 0x00, 0x07, 0x0E, 0x09, 0x1C, 0x1B, 0x12, 0x15, 0x38, 0x3F, 0x36, 0x31, 0x24, 0x23, 0x2A, 0x2D };
     uint8_t c = 0;
@@ -151,11 +154,12 @@ static void uart_service(void) {
     for (uint32_t n = (REG(UART_DSP + 0x0C) >> 4) & 0x1Fu; n; n--) {
         uint8_t b = (uint8_t)REG(UART_DSP + 0x00);
         if (rx_have < RX_MAX) RX_BUF[rx_have++] = b;
+        audio_run();
     }
 }
 
 static RAM_CODE void uart_put(uint8_t b) {          /* sent by uart_service: a register read a byte is slow */
-    while (txq_tail - txq_head >= TXQ_N) uart_pump();   /* full: wait for the line, as before */
+    while (txq_tail - txq_head >= TXQ_N) uart_pump(), audio_run();   /* full: wait for the line, the audio meanwhile */
     txq[txq_tail & (TXQ_N - 1u)] = b;
     if (!(++txq_tail & 15u)) audio_run();
 }
@@ -216,12 +220,16 @@ static void log_frame(uint32_t cmd, const uint8_t *args, uint32_t nargs) {
 static uint8_t audio_on, audio_in;
 static __attribute__((noinline)) void audio_run(void) {
     if (!audio_on || audio_in) return;
+    LAT(lat_caller = (uint32_t)(uintptr_t)__builtin_return_address(0));
     audio_in = 1;
     audio_poll();
     audio_in = 0;
 }
 #else
 static void audio_run(void) {}
+#endif
+#ifndef LAT
+#define LAT(x)
 #endif
 #ifdef RESIDENT_TICK_PATCH
 #include "tickpatch.h"
@@ -260,8 +268,22 @@ __attribute__((unused)) static void gp5_yield(void) { audio_run(); }
 #include "firmware.h"         /* firmwares/<name>/dsp/firmware.h, chosen by build.py --firmware */
 #endif
 
+#ifdef GP5_LATE_LATCH
+/* the late-block latch (audio.h): [from word u32] -> [cmd][len][from u32][7 words of lat] */
+static RAM_CODE void lat_dump(const uint8_t *p, uint32_t n) {
+    uint8_t f[8 + 28] = { 0x0B, 0x7F, sizeof f, 0 };
+    uint32_t from = n >= 8 ? get32(p + 4) : 0, k;
+    __asm volatile("mrs %0, primask" : "=r"(lat.primask));
+    lat.iser0 = REG(0xE000E100u), lat.iser1 = REG(0xE000E104u);
+    for (k = 0; k < 4; k++) f[4 + k] = (uint8_t)(from >> (8 * k));
+    for (k = 0; k < 28; k++) f[8 + k] = from + k / 4 < sizeof lat / 4 ? (uint8_t)((&lat.n)[from + k / 4] >> (8 * (k % 4))) : 0;
+    send_frame(f, sizeof f);
+}
+#endif
+
 static void handle(const uint8_t *p, uint32_t n) {
     uint32_t cmd = (uint32_t)p[0] | ((uint32_t)p[1] << 8);
+    audio_run();
 #ifdef AUDIO_LEVEL
     /* Output level (docs/platform/protocols.md): 0x1000 globals +0x08, or
      * 0x1001 sub 0. Our NDS32 firmware sends the volume knob this way. */
@@ -325,7 +347,7 @@ static void handle(const uint8_t *p, uint32_t n) {
         send_ack();
         break;
 #endif
-#ifdef AUDIO_SPI1
+#if defined(AUDIO_SPI1) && !defined(GP5_LATE_LATCH)   /* the latch takes its flash */
     case 0x7F0E: {                    /* the audio link, for a look (gp5_link.py raw 0e7f0000): [cmd][68] blocks,
                                          exchanges started, busy skips, no sync, lag, SPI-1 +0..+0x10, DMA0 +0, +4, +0x20,
                                          +0x100, +0x104, +0x114, +0x120, +0x124 */
@@ -345,6 +367,9 @@ static void handle(const uint8_t *p, uint32_t n) {
         send_frame(r, sizeof r);
         break;
     }
+#endif
+#ifdef GP5_LATE_LATCH
+    case 0x7F0B: lat_dump(p, n); break;   /* late-block latch (audio.h) */
 #endif
     case 0x7F04: {                    /* DSP load: [cmd][28][cycles last block][worst since boot][late blocks]
                                          [variables in use, bytes][GP5_LARGE in use, bytes] (1.0: the last two) */
@@ -477,11 +502,15 @@ void resp_main(void) {
         while (rx_have >= 4u) {
             uint32_t len = (uint32_t)buf[1] | ((uint32_t)buf[2] << 8);
             if (len < 6u || len > RX_MAX || buf[3] != 0x01u) {
-                for (uint32_t k = 1; k < rx_have; k++) buf[k - 1] = buf[k];
+                for (uint32_t k = 1; k < rx_have; k++) {
+                    buf[k - 1] = buf[k];
+                    if (!(k & 63u)) audio_run();
+                }
                 rx_have--;
                 continue;
             }
             if (rx_have < len) break;
+            LAT(lat_cmd = (uint32_t)buf[4] | (uint32_t)buf[5] << 8);
             if (crc8(buf + 4, len - 4u) == buf[0]) { ST[6]++; handle(buf + 4, len - 4u); }
             else ST[8]++;
             for (uint32_t k = len; k < rx_have; k++) {     /* rx_have may grow inside a yield: read each pass */
