@@ -7,7 +7,7 @@
 #define CODEC_SDA BOARD_CODEC_SDA
 #define CODEC_SCL BOARD_CODEC_SCL
 
-static void dsp_pins(void)
+static BOOT void dsp_pins(void)
 {
     static const struct { uint8_t reg; uint32_t mask, bits; } mux[] = {
         {0x18, 0x77777777u, 0x33333333u}, {0x1c, 0x77777777u, 0x22222222u},
@@ -28,7 +28,7 @@ static void gp50_delay(unsigned ticks)
     __asm volatile("1: nop\n subs %0, #1\n bne 1b" : "+r"(ticks) :: "cc", "memory");
 }
 
-static void dsp_clock(void)
+static BOOT void dsp_clock(void)
 {
     /* V1.0.5 startup (0x58ec and 0x8eb6). Keep a PLL already set by the resident. */
     REG(0x4000E014u) = 1u;
@@ -57,7 +57,7 @@ static void __attribute__((noinline)) codec_delay(unsigned ticks)
                    : "+l"(ticks) :: "cc", "memory");
 }
 
-static int codec_byte(uint8_t value)
+static BOOT int codec_byte(uint8_t value)
 {
     for (unsigned bit = 0; bit < 8; ++bit) {
         codec_delay(120);
@@ -82,7 +82,7 @@ static int codec_byte(uint8_t value)
 
 static unsigned gp50_codec_nacks;
 
-static unsigned gp50_codecs_write(void)
+static BOOT unsigned gp50_codecs_write(void)
 {
     static const uint8_t writes[][3] = {
         {BOARD_CODEC_ADC, 0x00, 0x01}, {BOARD_CODEC_ADC, 0x06, 0x00}, {BOARD_CODEC_ADC, 0x05, 0x1b},
@@ -111,7 +111,7 @@ static unsigned gp50_codecs_write(void)
     return nacks;
 }
 
-static int board_codecs_init(void)
+static BOOT int board_codecs_init(void)
 {
     CODEC_OE |= CODEC_SCL;
     CODEC_OE |= CODEC_SDA;
@@ -130,7 +130,7 @@ static int board_codecs_init(void)
     return nacks != 0x3ffu;
 }
 
-static void board_dsp_start(void)
+static BOOT void board_dsp_start(void)
 {
 #ifdef GP50_SFI_STOCK
     /* Bench build (E23: a slot costs ~3.9 cycles running from flash): the flash controller set-up stock's init makes

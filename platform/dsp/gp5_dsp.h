@@ -83,6 +83,16 @@ static void     gp5_ack(void);
 static uint32_t gp5_get32(const uint8_t *p);
 /* Long command work calls it every few hundred cycles: the next audio block runs inside it when it is due. */
 static void     gp5_yield(void);
+/* With the block in the audio interrupt (audio.irq 2), a command that changes more than one word the block reads makes
+ * the change between gp5_hold() and gp5_release(): the block waits for it, so keep it to a few hundred cycles, with no
+ * gp5_yield() or reply inside. Without the interrupt both only keep the compiler's order. */
+#if defined(__arm__) && !defined(GP5_HOST) && GP5_AUDIO_IRQ >= 2
+static void     gp5_hold(void);
+static void     gp5_release(void);
+#else
+#define gp5_hold()    __asm volatile("" ::: "memory")
+#define gp5_release() __asm volatile("" ::: "memory")
+#endif
 /* Late-block latch (firmware.json audio.late_latch): the firmware notes cycle counts at its section ends and its state for
  * this block with GP5_MARK, and may keep 48 words of its own in GP5_LAT_EXTRA; without the latch both cost nothing. */
 enum { GP5_BLK_RIG, GP5_BLK_LOOP0, GP5_BLK_LOOP1, GP5_BLK_FW, GP5_BLK_LOOPER, GP5_BLK_LOOPMEM, GP5_BLK_N };
