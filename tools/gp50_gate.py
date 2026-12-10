@@ -248,7 +248,9 @@ def hardware_gate(args, selections, cost_table):
         out = Path(args.offline_out or "gp50-gate-offline")
         offline_script = Path(args.offline_tree) / "firmware/gp50/test/rig_emu.py"
         result = subprocess.run([sys.executable, str(offline_script), str(args.opengp5_tree), str(out),
-                                 "--test-signal", "--seconds", "1"],
+                                 "--test-signal", "--seconds", "1", "--block", str(args.block),
+                                 *(["--all", "--lites", args.lites] if args.lites else []),
+                                 *[v for d in args.mods for v in ("--mods", d)]],
                                 text=True, capture_output=True, check=False)
         offline = {"status": "PASS" if result.returncode == 0 else "FAIL",
                    "command": "rig_emu.py --test-signal --seconds 1", "output": result.stdout[-500:]}
@@ -286,6 +288,9 @@ def main(argv=None):
     p.add_argument("--model-tolerance", type=float)
     p.add_argument("--offline-tree", help="LiveWDF tree containing firmware/gp50/test/rig_emu.py")
     p.add_argument("--offline-out")
+    p.add_argument("--lites", help="the image's Lite collection (build.py --all --lites), for the offline pack")
+    p.add_argument("--mods", action="append", default=[], help="the image's modulation and dynamics models (build.py --mods)")
+    p.add_argument("--block", type=int, default=32)
     p.add_argument("--opengp5-tree", default=".")
     p.add_argument("--raw-dir", help="recorded session directory for --dry-run")
     p.add_argument("--dry-run", action="store_true")

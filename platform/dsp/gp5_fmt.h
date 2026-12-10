@@ -7,7 +7,7 @@
 #include <stdarg.h>
 #include <stdint.h>
 
-static unsigned gp5__put_u(char *o, unsigned n, unsigned max, uint32_t v, unsigned base, int upper, unsigned width, char pad, int neg)
+static __attribute__((cold)) unsigned gp5__put_u(char *o, unsigned n, unsigned max, uint32_t v, unsigned base, int upper, unsigned width, char pad, int neg)
 {
     char t[12];
     unsigned k = 0;
@@ -20,7 +20,7 @@ static unsigned gp5__put_u(char *o, unsigned n, unsigned max, uint32_t v, unsign
     return n;
 }
 
-static __attribute__((unused)) unsigned gp5_vfmt(char *o, unsigned max, const char *f, va_list ap)
+static __attribute__((unused, cold)) unsigned gp5_vfmt(char *o, unsigned max, const char *f, va_list ap)
 {
     unsigned n = 0;
     if (!max) return 0;

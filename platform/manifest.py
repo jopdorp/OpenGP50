@@ -23,7 +23,8 @@ FIELDS = {"id": str, "name": str, "version": str, "author": str, "url": str, "li
           "usb_audio": (bool, dict)}
 REQUIRED = ("id", "name", "version")
 AUDIO = {"sample_rate": (44100, 48000), "link_words": None, "link_early": (False, True), "link": (False, True),
-         "block": (16, 24, 32, 48, 64), "link_pipelined": (False, True), "spi_clock": None, "spi_sweep": (False, True)}
+         "block": (16, 24, 32, 48, 64), "link_pipelined": (False, True), "spi_clock": None, "spi_sweep": (False, True),
+         "late_latch": (False, True), "irq": (0, 1, 2)}
 CONTROL = {"mhz": (288, 320)}
 LINK_WORDS_MAX = 264                                     # the most measured to run reliably (48 kHz, 2026-11-16)
 USB_WORDS = 64                                           # USB audio's share of the link per direction (64 frames, stereo 16-bit)
@@ -145,6 +146,10 @@ def flags(m, folder=None):
         f.append(f"-DGP5_SPI1_CLOCK={int(a['spi_clock'])}u")
     if a.get("spi_sweep"):
         f.append("-DGP5_SPI_SWEEP")
+    if a.get("late_latch"):                          # diagnostic builds: the late-block latch (platform/dsp/audio.h)
+        f.append("-DGP5_LATE_LATCH")
+    if a.get("irq"):                                 # 1.2: the audio DMA's interrupt (audio.h GP5_AUDIO_IRQ)
+        f.append(f"-DGP5_AUDIO_IRQ={a['irq']}")
     if a["link"]:
         f.append("-DGP5_AUDIO_LINK")
         if a.get("link_early"):

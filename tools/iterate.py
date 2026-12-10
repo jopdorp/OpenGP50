@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 
 import gp50_flash as flash
+import gp50_session
 from gp5tool import Problem
 
 BOARD = "GP-50 Open FW"
@@ -145,7 +146,7 @@ def main(argv=None):
             test_iterate.fast()
             pedal = test_iterate.Pedal(args.dry_run)
             return run(args.image, pedal, pedal, print)
-        return run(args.image, Usb(), Clock, lambda line: print(line, flush=True))
+        return gp50_session.hardware(lambda: run(args.image, Usb(), Clock, lambda line: print(line, flush=True)), args.image)
     except (OSError, EOFError, Problem, ValueError) as error:
         print(f"FAIL  {error}", flush=True)
         return 1

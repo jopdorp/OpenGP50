@@ -169,13 +169,17 @@ static void fill_rect(unsigned x, unsigned y, unsigned w, unsigned h, uint16_t c
     for (j = 0; j < h; j++) lcd_dat(row, w * 2);
 }
 
-/* The start-up picture: OpenGP5 logo, 160 x 80, run-length encoded in the panel's colour format
- * (boot_logo.h, made from boot_logo.png by tools/png_to_screen.py). */
+/* The start-up picture, run-length encoded in the panel's colour format by tools/png_to_screen.py: the OpenGP5 logo
+ * (boot_logo.png, 160 x 80), on the GP-50 the full-screen LiveWDF one (boot_logo_gp50.png, 160 x 128). */
+#if defined(GP50_BOARD) && GP50_BOARD
+#include "boot_logo_gp50.h"
+#else
 #include "boot_logo.h"
+#endif
 
 static void draw_logo(void)
 {
-    const unsigned logo_h = 80, y0 = (H - logo_h) / 2;
+    const unsigned logo_h = BOOT_LOGO_H, y0 = (H - logo_h) / 2;
     unsigned r = 0, left = boot_logo[0].count, x, y;
     set_window(0, W - 1, y0, y0 + logo_h - 1);
     for (y = 0; y < logo_h; y++) {
@@ -394,9 +398,10 @@ static void host_dsp_cmd(void)
         pl[n++] = 0;
 #endif
 #if BOARD_CAPTURE
-    } else if (proto_req[1] >= 0x1D && proto_req[1] <= 0x1F) {
-        /* debug capture (tools/gp50_capture.py): 7E 1D start, 7E 1E read, 7E 1F source; the fields go as they are to
-         * DSP command 0x7F08, 0x7F09, 0x7F0A (responder.c) -> 7E 1x <status as 7E 04> <n> <the DSP's reply payload> */
+    } else if (proto_req[1] >= 0x1D && proto_req[1] <= 0x21) {
+        /* debug capture (tools/gp50_capture.py): 7E 1D start, 7E 1E read, 7E 1F source, then 7E 20 the late-block latch
+         * and 7E 21 the audio interrupt off; the fields go as they are to DSP command 0x7F08 .. 0x7F0C (responder.c)
+         * -> 7E 1x <status as 7E 04> <n> <the DSP's reply payload> */
         uint8_t f[4 + PROTO_REQ_MAX];
         f[0] = (uint8_t)(proto_req[1] - 0x1D + 8); f[1] = 0x7F; f[2] = (uint8_t)(proto_req_len + 2); f[3] = 0;
         for (i = 2; i < proto_req_len; i++) f[2 + i] = proto_req[i];
