@@ -19,6 +19,7 @@ __attribute__((unused)) static void gp5_reply(const uint8_t *p, uint32_t n)
     fprintf(stderr, "\n");
 }
 __attribute__((unused)) static void gp5_ack(void) { fprintf(stderr, "ACK\n"); }
+__attribute__((unused)) static void gp5_yield(void) {}
 #include <stdarg.h>
 static void gp5_log(const char *fmt, ...)
 {
