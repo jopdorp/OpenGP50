@@ -366,11 +366,16 @@ static BOOT void spi1_init(void) {
  * next exchange, so the words of the exchange that started this block are read once it has finished: the first
  * gp5_link_in() of a block waits for it (at most a block; ST[32] counts the waits that ran out). */
 static uint8_t link_taken;
+/* Read in place (image 55): the next exchange is received 0-3 bytes on so its words land on word boundaries, and the
+ * firmware reads them where the DMA put them instead of a byte copy. link_in_place 0 (latch [all ones - 2]) receives
+ * at RAW_RX as before: words that land off a word boundary are copied byte by byte. */
+static uint32_t link_in_place = 3u;            /* the shift mask: 3 on, 0 off */
+static uint32_t rx_at = RAW_RX, link_in = LINK_IN;
 static void spi1_take(void);
 static void link_take(void) {
     if (link_taken) return;
     link_taken = 1;
-    const volatile uint8_t *r = (const volatile uint8_t *)RAW_RX;   /* the DMA's busy bit clears after a byte: wait */
+    const volatile uint8_t *r = (const volatile uint8_t *)rx_at;    /* the DMA's busy bit clears after a byte: wait */
     uint32_t t0 = REG(0xE0001004u), o = 0;                          /* for the control processor's word after its last */
     for (;; o = o < LINK_PAD ? o + 1u : 0u) {
         const volatile uint8_t *w = r + o + 4u + 4u * LINK_T;
@@ -380,13 +385,13 @@ static void link_take(void) {
     }
     spi1_take();
 }
-__attribute__((unused)) static const int32_t *gp5_link_in(void) { link_take(); return (const int32_t *)LINK_IN; }
+__attribute__((unused)) static const int32_t *gp5_link_in(void) { link_take(); return (const int32_t *)link_in; }
 /* The words before word `at` of this block's exchange as soon as word `at` reads `tag`, without waiting for the rest
  * (a series stage on the control processor puts its answer first): copied into LINK_IN, 0 when they are not in by the
  * time the wire brings that many bytes, plus a quarter. The DMA writes the bytes in order as they arrive. */
 static uint32_t link_t0;
 __attribute__((unused)) static const int32_t *gp5_link_head(uint32_t at, uint32_t tag) {
-    const volatile uint8_t *r = (const volatile uint8_t *)RAW_RX;
+    const volatile uint8_t *r = (const volatile uint8_t *)rx_at;
     const uint32_t wait = (LINK_PAD + 8u + 4u * at) * 240u;     /* 192 DSP cycles a byte at stock's clock, + 1/4 */
     uint32_t o = 0;
     do {
@@ -396,6 +401,7 @@ __attribute__((unused)) static const int32_t *gp5_link_head(uint32_t at, uint32_
         if (o <= LINK_PAD) {
             const volatile uint8_t *w = r + o + 4u + 4u * at;
             if (((uint32_t)w[0] | (uint32_t)w[1] << 8 | (uint32_t)w[2] << 16 | (uint32_t)w[3] << 24) == tag) {
+                if (!((uint32_t)(r + o) & 3u)) return (const int32_t *)(r + o + 4u);
                 volatile uint8_t *d = (volatile uint8_t *)LINK_IN;
                 for (uint32_t i = 0; i < 4u * at; i++) d[i] = r[o + 4u + i];
                 return (const int32_t *)LINK_IN;
@@ -422,9 +428,10 @@ static void fw_link_early(const int32_t *in, int32_t *out);
 __attribute__((unused)) static int32_t *gp5_link_out(void) { return (int32_t *)(RAW_TX + 4u); }
 #endif
 static void spi1_take(void) {                             /* before fw_process(): find the sync word, copy */
-    const volatile uint8_t *r = (const volatile uint8_t *)RAW_RX;
+    const volatile uint8_t *r = (const volatile uint8_t *)rx_at;
     volatile uint8_t *d = (volatile uint8_t *)LINK_IN;
     uint32_t o;
+    link_in = LINK_IN;
     for (o = 0; o <= LINK_PAD; o++)
         if (r[o] == (uint8_t)LINK_SYNC_N && r[o + 1] == (uint8_t)(LINK_SYNC_N >> 8) &&
             r[o + 2] == (uint8_t)(LINK_SYNC_N >> 16) && r[o + 3] == (uint8_t)(LINK_SYNC_N >> 24)) break;
@@ -435,7 +442,8 @@ static void spi1_take(void) {                             /* before fw_process()
     }
     link_lag = o;
     if (!link_up && ++link_clean >= 64u) link_up = ST[13];
-    if (!(o & 3u)) for (uint32_t i = 0; i < LINK_T; i++) REG(LINK_IN + 4u * i) = REG(RAW_RX + o + 4u + 4u * i);
+    rx_at = RAW_RX + ((0u - o) & link_in_place);
+    if (!((uint32_t)(r + o) & 3u)) link_in = (uint32_t)(r + o + 4u);
     else for (uint32_t i = 0; i < LINK_T * 4u; i++) d[i] = r[o + 4u + i];
 }
 /* Before a hand-over (0x7F05): SPI-1 back to the state of a firmware without the link (control 0x21000, as measured)
@@ -487,13 +495,13 @@ static void spi1_block(void) {
     spi_sweep();
 #endif
 #ifdef GP5_LINK_PIPELINED
-    for (uint32_t i = 0; i < LINK_PAD + 4u; i += 4u)      /* no stale sync or end word for gp5_link_head, link_take */
+    for (uint32_t i = 0; i < LINK_PAD + 8u; i += 4u)      /* no stale sync or end word for gp5_link_head, link_take */
         REG(RAW_RX + i) = 0, REG(RAW_RX + 4u + 4u * LINK_T + i) = 0;
 #endif
     REG(SPI1 + 0x04) &= ~0x1000u;                         /* stock 0x7dfc */
     REG(SPI1 + 0x08) = LINK_N;
     REG(DMA0 + 0x114) = LINK_N;
-    REG(DMA0 + 0x108) = SPI1;   REG(DMA0 + 0x10C) = RAW_RX;
+    REG(DMA0 + 0x108) = SPI1;   REG(DMA0 + 0x10C) = rx_at;
     REG(DMA0 + 0x100) = 0x800200C1u;
     REG(DMA0 + 0x134) = LINK_N;
     REG(DMA0 + 0x128) = RAW_TX; REG(DMA0 + 0x12C) = SPI1;
@@ -526,7 +534,7 @@ static int32_t usb_direct_g = 65536;                           /* Q16, the level
 static volatile uint32_t usb_play_cut;                         /* Q16 taken off the computer's playback (0x7F06 word 2) */
 static int32_t usb_play_g = 65536;
 static void usb_audio_block(int32_t *bl, int32_t *br) {
-    const volatile uint32_t *play = (const volatile uint32_t *)(LINK_IN + 4u * GP5_USB_PLAY_AT);
+    const volatile uint32_t *play = (const volatile uint32_t *)(gp5_link_in() + GP5_USB_PLAY_AT);
 #ifndef GP5_USB_RECORD_CONTROL
     int32_t *rec = gp5_link_out() + GP5_USB_REC_AT;
     for (int i = 0; i < (int)GP5_BLOCK; i++)

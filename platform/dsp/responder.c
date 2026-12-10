@@ -50,7 +50,7 @@
 #define BAUD 460800u
 #define DSP_VERSION 0x01010006u /* "V106" */
 
-void resp_main(void) __attribute__((noreturn, used));
+void resp_main(void) __attribute__((noreturn, used, cold));
 
 /* No C library: GCC lowers struct copies and zero-init to these calls. volatile pointers stop GCC
  * from turning the loops back into calls to themselves. */
@@ -322,6 +322,7 @@ static RAM_CODE void lat_dump(const uint8_t *p, uint32_t n) {
     __asm volatile("mrs %0, primask" : "=r"(lat.primask));
     lat.iser0 = REG(0xE000E100u) | REG(0xE000E104u);
     if (from == 0xFFFFFFFFu) lat.hwm = lat.lag_max = lat.lag_hwm = lat.pump_hwm = 0;   /* [all ones]: the worst marks again */
+    if (from == 0xFFFFFFFDu) link_in_place ^= 3u;
 #if GP5_AUDIO_IRQ
     if (from == 0xFFFFFFFFu) lat.irq[2] = lat.irq[3] = lat.irq[5] = 0;
     lat.irq[7] = stack_used();
