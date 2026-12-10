@@ -133,6 +133,39 @@ def model_check(raw_dir, cost_table, tolerance):
     return {"status": "PASS", "tolerance": tolerance}
 
 
+def sweep_diff(current_text, previous_path):
+    def rows(text):
+        found = {}
+        for line in text.splitlines():
+            match = re.search(r"\bpatch\s*[=:]?\s*(\d+)\b.*?\blate\s*[=:]?\s*(\d+)", line, re.I)
+            if not match:
+                continue
+            patch, late = int(match.group(1)), int(match.group(2))
+            cost = re.search(r"\b(?:cost|whole)\s*[=:]?\s*([\d.]+)", line, re.I)
+            found[str(patch)] = {"late": late, "cost": float(cost.group(1)) if cost else None}
+        return found
+
+    previous = Path(previous_path)
+    if not previous.is_file():
+        return {"status": "PENDING", "reason": f"previous sweep not found: {previous}"}
+    before = rows(previous.read_text(errors="replace"))
+    after = rows(current_text)
+    if not before or not after:
+        return {"status": "PENDING", "reason": "sweep format has no patch/late rows"}
+    changes = []
+    regressions = []
+    for patch in sorted(set(before) & set(after), key=int):
+        delta = {key: after[patch][key] - before[patch][key]
+                 for key in ("late", "cost")
+                 if after[patch][key] is not None and before[patch][key] is not None}
+        if delta:
+            changes.append({"patch": int(patch), "delta": delta})
+            if any(value > 0 for value in delta.values()):
+                regressions.append(changes[-1])
+    return {"status": "REGRESSION" if regressions else "PASS",
+            "previous": str(previous), "patches": len(changes), "regressions": regressions}
+
+
 def dry_run(args, selections, cost_table):
     raw = Path(args.raw_dir)
     text = "\n".join(p.read_text(errors="replace") for p in raw.rglob("*") if p.is_file())
@@ -167,6 +200,7 @@ def hardware_gate(args, selections, cost_table):
         raise RuntimeError("gp50_session.py did not return a session token")
     env = dict(os.environ, GP50_SESSION=token)
     outputs = []
+    sweep = {"status": "UNRUN"}
     try:
         flash = subprocess.run([sys.executable, str(tools / "iterate.py"), str(args.image)],
                                text=True, capture_output=True, env=env, check=False)
@@ -197,6 +231,12 @@ def hardware_gate(args, selections, cost_table):
             p = subprocess.run([sys.executable, str(hw), "patches"],
                                text=True, capture_output=True, env=env, check=False)
             outputs += [p.stdout, p.stderr]
+            if not args.previous_sweep:
+                sweep = {"status": "FAIL", "reason": "--previous-sweep is required with --full-sweep"}
+            else:
+                sweep = sweep_diff(p.stdout, args.previous_sweep)
+            if args.sweep_out:
+                Path(args.sweep_out).write_text(p.stdout)
     finally:
         subprocess.run([sys.executable, str(session), "recover"], env=env, check=False)
         subprocess.run([sys.executable, str(session), "end"], env=env, check=False)
@@ -217,11 +257,16 @@ def hardware_gate(args, selections, cost_table):
     checks.append({"name": "offline-97-patch-integrity", "value": offline["status"],
                    "reference": "PASS", "comparison": "same" if offline["status"] == "PASS" else "worse",
                    "status": "PASS" if offline["status"] == "PASS" else "FAIL"})
+    if args.full_sweep:
+        checks.append({"name": "background-sweep-diff", "value": sweep["status"],
+                       "reference": "diagnostic", "comparison": "diagnostic",
+                       "status": "PASS" if sweep["status"] in ("PASS", "PENDING") else "FAIL"})
     return checks, {"image": str(args.image), "dry_run": False,
                     "cost_table": args.cost_table or "pending",
                     "seed": args.seed, "selections": selections,
                     "model": model_check(args.offline_out or ".", cost_table, args.model_tolerance),
-                    "offline_97_patch_integrity": offline, "checks": checks}
+                    "offline_97_patch_integrity": offline, "background_sweep": sweep,
+                    "checks": checks}
 
 
 def main(argv=None):
@@ -234,6 +279,8 @@ def main(argv=None):
     p.add_argument("--prove", type=int, action="append", help="patch proving this change; repeat for distinct mechanisms")
     p.add_argument("--costs-may-change", action="store_true", help="diagnostic device-cover selection")
     p.add_argument("--full-sweep", action="store_true", help="diagnostic only; never a stage gate")
+    p.add_argument("--previous-sweep", help="prior full-sweep record for the diagnostic diff")
+    p.add_argument("--sweep-out", help="save the current full-sweep output")
     p.add_argument("--intermittent", action="store_true", help="add a 25-minute soak for an intermittent-fault change")
     p.add_argument("--soak-seconds", type=int, default=25 * 60)
     p.add_argument("--model-tolerance", type=float)
