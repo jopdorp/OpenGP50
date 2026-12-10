@@ -58,16 +58,16 @@ static uint32_t link_clean;
  * itself is estimated from the block starts: each start's distance past one period after the previous, never below 0. */
 #define LAT_W 16u
 #define LAT_P 139400u                     /* above a 32-sample period (median 139,298, 139,232..139,440 measured): never drifts up */
-static struct {                                   /* as 0x7F0B reads it: a header, then the two rings, then the firmware's */
+static struct {           /* as 0x7F0B reads it: a header, the two rings, the firmware's, the longest gap's frame, a block */
     uint32_t n, hwm, hist[10], p, primask, iser0, lag_max, lag_hwm, pump_hwm, pump_from, pump_to;
-    uint32_t first[16][2][LAT_W], last[16][2][LAT_W], extra[48];
+    uint32_t first[16][2][LAT_W], last[16][2][LAT_W], extra[48], pump_cmd, snap[LAT_W];
 } lat;
 static uint32_t lat_rec[2][LAT_W], lat_cur, lat_t0, lat_lag, lat_poll_t, lat_gap, lat_from, lat_to, lat_done;
 static RAM_CODE void lat_poll(uint32_t f) {
     uint32_t now = REG(0xE0001004u);
     lat_gap = now - lat_poll_t, lat_poll_t = now, lat_from = lat_to, lat_to = lat_caller;
     if (f && !a_done) lat_done = now;
-    if (lat_gap > lat.pump_hwm && link_up) lat.pump_hwm = lat_gap, lat.pump_from = lat_from, lat.pump_to = lat_to;
+    if (lat_gap > lat.pump_hwm && link_up) lat.pump_hwm = lat_gap, lat.pump_from = lat_from, lat.pump_to = lat_to, lat.pump_cmd = lat_cmd;
 }
 static RAM_CODE uint32_t *lat_start(uint32_t t0) {
     uint32_t *r = lat_rec[lat_cur], primask, x = lat_lag + (t0 - lat_t0);

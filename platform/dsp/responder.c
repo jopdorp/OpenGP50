@@ -276,6 +276,7 @@ static RAM_CODE void lat_dump(const uint8_t *p, uint32_t n) {
     __asm volatile("mrs %0, primask" : "=r"(lat.primask));
     lat.iser0 = REG(0xE000E100u) | REG(0xE000E104u);
     if (from == 0xFFFFFFFFu) lat.hwm = lat.lag_max = lat.lag_hwm = lat.pump_hwm = 0;   /* [all ones]: the worst marks again */
+    if (from == 0xFFFFFFFEu) for (k = 0; k < LAT_W; k++) lat.snap[k] = lat_rec[lat_cur ^ 1u][k];   /* the last block's */
     for (k = 0; k < 4; k++) f[4 + k] = (uint8_t)(from >> (8 * k));
     for (k = 0; k < 28; k++) f[8 + k] = from + k / 4 < sizeof lat / 4 ? (uint8_t)((&lat.n)[from + k / 4] >> (8 * (k % 4))) : 0;
     send_frame(f, sizeof f);
@@ -511,7 +512,7 @@ void resp_main(void) {
                 continue;
             }
             if (rx_have < len) break;
-            LAT(lat_cmd = (uint32_t)buf[4] | (uint32_t)buf[5] << 8);
+            LAT(lat_cmd = (uint32_t)buf[4] | (uint32_t)buf[5] << 8 | (buf[8] & 7u) << 16 | (buf[10] & 63u) << 26);   /* + a SET's id, value */
             if (crc8(buf + 4, len - 4u) == buf[0]) { ST[6]++; handle(buf + 4, len - 4u); }
             else ST[8]++;
             for (uint32_t k = len; k < rx_have; k++) {     /* rx_have may grow inside a yield: read each pass */
