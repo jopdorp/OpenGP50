@@ -170,7 +170,7 @@ static void fill_rect(unsigned x, unsigned y, unsigned w, unsigned h, uint16_t c
 }
 
 /* The start-up picture, run-length encoded in the panel's colour format by tools/png_to_screen.py: the OpenGP5 logo
- * (boot_logo.png, 160 x 80), on the GP-50 the full-screen OpenGP50 one (boot_logo_gp50.png, 160 x 128). */
+ * (boot_logo.png, 160 x 80), on the GP-50 the full-screen LiveWDF one (boot_logo_gp50.png, 160 x 128). */
 #if defined(GP50_BOARD) && GP50_BOARD
 #include "boot_logo_gp50.h"
 #else
