@@ -188,6 +188,7 @@ static RAM_CODE void uart_put(uint8_t b) {          /* sent by uart_service: a r
 }
 
 static void send_frame(const uint8_t *payload, uint32_t n);
+#ifndef GP5_LATE_LATCH
 #define GP5_FMT_NO_FLOAT                            /* no %f here: it pulls in the double-precision library (3 KB of the DSP's flash) */
 #include "gp5_fmt.h"
 #include <stdarg.h>
@@ -201,6 +202,7 @@ static BOOT void gp5_log(const char *fmt, ...) {         /* gp5_dsp.h: a log lin
     f[0] = 0x10; f[1] = 0x4F; f[2] = (uint8_t)(4 + n); f[3] = 0;
     send_frame(f, 4 + n);
 }
+#endif
 static RAM_CODE void send_frame(const uint8_t *payload, uint32_t n) {
     uint32_t len = n + 4u;
     audio_run();
@@ -620,7 +622,9 @@ void (*const vectors[16 + 48])(void) = {
     reset_handler,
 #if GP5_AUDIO_IRQ
 #if GP5_AUDIO_IRQ >= 2
-    [2 ... 16 + 7] = default_handler,
+    [2 ... 13] = default_handler,
+    [14] = audio_pendsv,
+    [15 ... 16 + 7] = default_handler,
     [16 + 8] = uart_rx_irq,
     [16 + 9 ... 16 + 32] = default_handler,
 #else

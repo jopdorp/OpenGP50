@@ -106,7 +106,11 @@ static uint32_t gp5_blk[GP5_BLK_N] __attribute__((unused));
 /* A line for the log (1.0): printf-style as on the control processor (gp5_fmt.h), at most 100 characters; it travels
  * over the DSP link and shows up there marked "dsp: " (gp5_link.py log). It costs a few thousand cycles: not in
  * every block. On the computer (run_effect.py) it prints to the terminal. */
+#ifdef GP5_LATE_LATCH
+#define gp5_log(...) ((void)0)                      /* the latch build's flash goes to the latch */
+#else
 static void gp5_log(const char *fmt, ...) __attribute__((format(printf, 1, 2), unused));
+#endif
 
 /* Audio link to the control processor: "audio": {"link": true} in firmware.json. After every block the
  * platform exchanges GP5_LINK_WORDS 32-bit words each way with it (gp5_link_start() in gp5_firmware.h there).
