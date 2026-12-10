@@ -40,7 +40,7 @@ volatile uint32_t gp5_link_t_in, gp5_link_t_out;     /* cycle counter at the han
 volatile uint32_t gp5_link_cycles, gp5_link_worst, gp5_link_irq_cycles;
 volatile uint8_t gp5_usb_audio_off;   /* the firmware's on_block: cycles last block, worst (7E 14) */
 static void (*on_block)(const int32_t *in, int32_t *out);
-volatile uint32_t gp5_link_blocks, gp5_link_early, gp5_link_failed, gp5_link_lost, gp5_link_lag;
+volatile uint32_t gp5_link_blocks, gp5_link_early, gp5_link_failed, gp5_link_lost, gp5_link_lag, gp5_link_bad;
 
 static const int32_t *find_words(const int32_t *raw)       /* the words after the DSP's sync word, or 0 */
 {
@@ -52,9 +52,14 @@ static const int32_t *find_words(const int32_t *raw)       /* the words after th
             r[o + 2] == (uint8_t)(SYNC_D >> 16) && r[o + 3] == (uint8_t)(SYNC_D >> 24)) break;
     if (o > PAD) return 0;
     gp5_link_lag = o;
-    if (!(o & 3u)) return raw + o / 4u + 1u;
-    for (i = 0; i < LINK_T * 4u; i++) d[i] = r[o + 4u + i];
-    return in_copy;
+    const int32_t *w = in_copy;
+    uint32_t sum = 0;
+    if (!(o & 3u)) w = raw + o / 4u + 1u;
+    else for (i = 0; i < LINK_T * 4u; i++) d[i] = r[o + 4u + i];
+    for (i = 0; i < LINK_T; i++) sum += (uint32_t)w[i];
+    r += o + 4u + 4u * LINK_T;
+    if (sum != ((uint32_t)r[0] | (uint32_t)r[1] << 8 | (uint32_t)r[2] << 16 | (uint32_t)r[3] << 24)) gp5_link_bad++;
+    return w;
 }
 
 /* the cache operation must be a constant: one loop per kind */
@@ -158,6 +163,11 @@ void gp5_link_irq(void)
 #ifdef GP5_USB_AUDIO
         if (!gp5_usb_audio_off) usb_audio_link_block(in, tx[k] + 1, t0);              /* after the firmware: its recorded block is in */
 #endif
+    }
+    {
+        uint32_t sum = 0, i;
+        for (i = 0; i < LINK_T; i++) sum += (uint32_t)tx[k][1 + i];
+        tx[k][2 + LINK_T] = (int32_t)sum;
     }
     LINES(tx[k], NDS32_CCTL_L1D_VA_WB);
 #ifdef GP5_LINK_PIPELINED

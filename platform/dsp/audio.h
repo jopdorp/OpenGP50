@@ -299,6 +299,9 @@ static void fw_link_early(const int32_t *in, int32_t *out);
 #else
 __attribute__((unused)) static int32_t *gp5_link_out(void) { return (int32_t *)(RAW_TX + 4u); }
 #endif
+/* Link test: each side sends the sum of its words right after them (DSP: first pad word, control: second, after its
+ * end word); link_bad counts frames whose words do not add up. */
+static uint32_t link_bad;
 static void spi1_take(void) {                             /* before fw_process(): find the sync word, copy */
     const volatile uint8_t *r = (const volatile uint8_t *)RAW_RX;
     volatile uint8_t *d = (volatile uint8_t *)LINK_IN;
@@ -315,6 +318,10 @@ static void spi1_take(void) {                             /* before fw_process()
     if (!link_up && ++link_clean >= 64u) link_up = ST[13];
     if (!(o & 3u)) for (uint32_t i = 0; i < LINK_T; i++) REG(LINK_IN + 4u * i) = REG(RAW_RX + o + 4u + 4u * i);
     else for (uint32_t i = 0; i < LINK_T * 4u; i++) d[i] = r[o + 4u + i];
+    uint32_t sum = 0;
+    for (uint32_t i = 0; i < LINK_T; i++) sum += REG(LINK_IN + 4u * i);
+    const volatile uint8_t *c = r + o + 8u + 4u * LINK_T;
+    if (sum != ((uint32_t)c[0] | (uint32_t)c[1] << 8 | (uint32_t)c[2] << 16 | (uint32_t)c[3] << 24)) link_bad++;
 }
 /* Before a hand-over (0x7F05): SPI-1 back to the state of a firmware without the link (control 0x21000, as measured)
  * and its two DMA channels off, so the wires to the control processor are as the factory loader expects them. */
@@ -543,7 +550,9 @@ static int audio_poll(void) {
 #endif
 #ifdef GP5_LINK_EARLY
             if (!tuning) fw_link_early(blk, (int32_t *)LINK_OUT);
-            for (uint32_t i = 0; i < LINK_T; i++) REG(RAW_TX + 4u + 4u * i) = REG(LINK_OUT + 4u * i);
+            uint32_t sum = 0;
+            for (uint32_t i = 0; i < LINK_T; i++) sum += REG(RAW_TX + 4u + 4u * i) = REG(LINK_OUT + 4u * i);
+            REG(RAW_TX + 4u + 4u * LINK_T) = sum;
             spi1_block();
 #endif
 #endif
