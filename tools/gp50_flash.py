@@ -15,6 +15,7 @@ import sys
 import time
 import zipfile
 
+import gp50_session
 import htfw
 from gp5tool import NAMES, Problem, Timing
 from gp5_proto import CLASS_CMD, build_sysex, build_update_stream, parse_sysex
@@ -325,6 +326,13 @@ def main(argv=None):
     flash.add_argument("--stock", type=Path, required=True, help="verify this GP-50 V1.0.5 recovery package first")
     sub.add_parser("restore", help="restore the stock V1.0.5 app and DSP only").add_argument("stock", type=Path)
     args = parser.parse_args(argv)
+    if args.action in ("check", "check-stock"):
+        return act(parser, args)
+    return gp50_session.hardware(lambda: act(parser, args), getattr(args, "image", None) or getattr(args, "stock", None),
+                                 args.action != "status")
+
+
+def act(parser, args):
     try:
         if args.action == "flash":
             stock(args.stock)

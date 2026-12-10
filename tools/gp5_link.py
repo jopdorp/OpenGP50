@@ -32,7 +32,7 @@ A firmware's own DSP commands start at 0x7F11 (platform/dsp/gp5_dsp.h; 0x7F10 ca
 Needs `pip install mido python-rtmidi`.
 """
 import os, struct, sys
-import gp5tool
+import gp5tool, gp50_session
 from gp5tool import MidiPorts, ask as _ask
 
 STATUS = {0: "no answer", 1: "reply", 0x14: "ACK", 0x13: "NAK"}
@@ -243,4 +243,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(gp5tool.guarded(lambda argv: main(), sys.argv[1:]))
+    sys.exit(gp5tool.guarded(lambda argv: gp50_session.hardware(main), sys.argv[1:]))
