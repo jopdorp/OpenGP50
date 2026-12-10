@@ -83,9 +83,16 @@ static void     gp5_ack(void);
 static uint32_t gp5_get32(const uint8_t *p);
 /* Long command work calls it every few hundred cycles: the next audio block runs inside it when it is due. */
 static void     gp5_yield(void);
-/* Late-block latch (experiment): the firmware notes cycle counts at its section ends and its state for this block */
+/* Late-block latch (firmware.json audio.late_latch): the firmware notes cycle counts at its section ends and its state for
+ * this block with GP5_MARK, and may keep 48 words of its own in GP5_LAT_EXTRA; without the latch both cost nothing. */
 enum { GP5_BLK_RIG, GP5_BLK_LOOP0, GP5_BLK_LOOP1, GP5_BLK_FW, GP5_BLK_LOOPER, GP5_BLK_LOOPMEM, GP5_BLK_N };
+#ifdef GP5_LATE_LATCH
 static uint32_t gp5_blk[GP5_BLK_N] __attribute__((unused));
+#define GP5_MARK(i, v) (gp5_blk[i] = (v))
+#define GP5_LAT_EXTRA lat.extra
+#else
+#define GP5_MARK(i, v) ((void)0)
+#endif
 /* A line for the log (1.0): printf-style as on the control processor (gp5_fmt.h), at most 100 characters; it travels
  * over the DSP link and shows up there marked "dsp: " (gp5_link.py log). It costs a few thousand cycles: not in
  * every block. On the computer (run_effect.py) it prints to the terminal. */
