@@ -23,6 +23,7 @@ __attribute__((unused)) static void gp5_reply(const uint8_t *p, uint32_t n)
     for (uint32_t i = 0; i < reply_len; i++) reply[i] = p[i];
 }
 __attribute__((unused)) static void gp5_ack(void) {}
+__attribute__((unused)) static void gp5_yield(void) {}
 static void gp5_log(const char *fmt, ...)
 {
 #ifdef SIM_LIVE
