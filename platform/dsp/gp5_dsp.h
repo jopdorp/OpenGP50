@@ -81,6 +81,8 @@ static void fw_param(uint32_t id, int32_t value);
 static void     gp5_reply(const uint8_t *payload, uint32_t n);   /* one link frame; payload starts with [cmd][len] */
 static void     gp5_ack(void);
 static uint32_t gp5_get32(const uint8_t *p);
+/* Long command work calls it every few hundred cycles: the next audio block runs inside it when it is due. */
+static void     gp5_yield(void);
 /* A line for the log (1.0): printf-style as on the control processor (gp5_fmt.h), at most 100 characters; it travels
  * over the DSP link and shows up there marked "dsp: " (gp5_link.py log). It costs a few thousand cycles: not in
  * every block. On the computer (run_effect.py) it prints to the terminal. */
