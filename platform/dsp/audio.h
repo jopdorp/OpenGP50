@@ -484,12 +484,10 @@ static void spi1_block(void) {
 #ifdef GP5_LINK_PIPELINED
     link_t0 = REG(0xE0001004u);
 #endif
-    if (ST[21] - 8192u < 16u) {                           /* the wire's pace once the link runs: cycles for bytes 16..80 */
+    if (ST[21] - 8192u < 4u) {                            /* the wire's pace once the link runs: a whole exchange, per 64 bytes */
         const uint32_t t0 = REG(0xE0001004u);
-        while (REG(DMA0 + 0x114) > SW_LEN - 16u && REG(0xE0001004u) - t0 < 100000u) {}
-        const uint32_t t1 = REG(0xE0001004u);
-        while (REG(DMA0 + 0x114) > SW_LEN - 80u && REG(0xE0001004u) - t0 < 100000u) {}
-        ST[35] = REG(0xE0001004u) - t1;
+        while (REG(DMA0 + 0x114) && REG(0xE0001004u) - t0 < 200000u) {}
+        ST[35] = (REG(0xE0001004u) - t0) * 64u / SW_LEN;
     }
 #ifdef GP5_SPI_SWEEP
     if (sw_sync != 0xFFu) sw_res[SW_SNAP + 67] = REG(DMA0 + 0x28);
