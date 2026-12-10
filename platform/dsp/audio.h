@@ -213,6 +213,7 @@ static uint32_t link_lag = 0xFFFFFFFFu;  /* bytes before the sync word in the la
 #ifndef GP5_SPI1_CLOCK
 #define GP5_SPI1_CLOCK 0x3EAu            /* SPI-1 +0x10 as stock sets it: about 8 MHz (191 DSP cycles a byte) */
 #endif
+static uint32_t spi1_rx_csr = 0x800200C1u;   /* receive channel as armed: stock bursts 8 reads a request */
 static void spi1_init(void) {
     for (uint32_t a = RAW_RX; a < RAW_TX + LINK_N; a += 4) REG(a) = 0;
     REG(RAW_TX) = LINK_SYNC_D;
@@ -371,7 +372,7 @@ static void spi1_block(void) {
     REG(SPI1 + 0x08) = LINK_N;
     REG(DMA0 + 0x114) = LINK_N;
     REG(DMA0 + 0x108) = SPI1;   REG(DMA0 + 0x10C) = RAW_RX;
-    REG(DMA0 + 0x100) = 0x800200C1u;
+    REG(DMA0 + 0x100) = spi1_rx_csr;
     REG(DMA0 + 0x134) = LINK_N;
     REG(DMA0 + 0x128) = RAW_TX; REG(DMA0 + 0x12C) = SPI1;
     REG(DMA0 + 0x120) = 0x80020091u;
