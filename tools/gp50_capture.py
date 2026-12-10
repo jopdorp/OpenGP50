@@ -20,6 +20,7 @@ import wave
 import numpy as np
 
 import gp50_flash as flash
+import gp50_session
 from gp5tool import Problem
 from gp5_proto import CLASS_CMD, build_sysex, parse_sysex
 
@@ -102,6 +103,6 @@ def main():
 
 if __name__ == "__main__":
     try:
-        main()
+        gp50_session.hardware(main)
     except Problem as e:
         sys.exit(str(e))

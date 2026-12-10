@@ -512,7 +512,7 @@ class MidiAbortRetry(unittest.TestCase):
         self.assertNotEqual(rc, 134)                          # the third attempt ran (pedal or not, mido or not)
 
     def test_it_gives_up_after_three(self):
-        rc, err = self.run_tool("gp5_link.py", ["info"], GP5_TEST_MIDI_ABORT="9")
+        rc, err = self.run_tool("gp5tool.py", ["status"], GP5_TEST_MIDI_ABORT="9")
         self.assertEqual(rc, 134)
         self.assertIn("3 times; nothing was sent", err)
 
