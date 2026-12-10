@@ -159,7 +159,7 @@ static void uart_service(void) {
 }
 
 static RAM_CODE void uart_put(uint8_t b) {          /* sent by uart_service: a register read a byte is slow */
-    while (txq_tail - txq_head >= TXQ_N) uart_pump();   /* full: wait for the line, as before */
+    while (txq_tail - txq_head >= TXQ_N) uart_pump(), audio_run();   /* full: wait for the line, the audio meanwhile */
     txq[txq_tail & (TXQ_N - 1u)] = b;
     if (!(++txq_tail & 15u)) audio_run();
 }
