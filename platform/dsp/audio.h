@@ -378,7 +378,7 @@ static uint8_t link_taken;
 /* Read in place (image 55): the next exchange is received 0-3 bytes on so its words land on word boundaries, and the
  * firmware reads them where the DMA put them instead of a byte copy. link_in_place 0 (latch [all ones - 2]) receives
  * at RAW_RX as before: words that land off a word boundary are copied byte by byte. */
-static uint32_t link_in_place;                 /* the shift mask: 3 on, 0 off */
+static uint32_t link_in_place = 3u;            /* the shift mask: 3 on, 0 off */
 static uint32_t rx_at = RAW_RX, link_in = LINK_IN;
 static void spi1_take(void);
 static void link_take(void) {
