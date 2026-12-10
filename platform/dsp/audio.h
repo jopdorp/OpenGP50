@@ -54,7 +54,7 @@ static uint8_t link_up;               /* the control processor answered once: be
  * poll notes the stretch of main loop before it, so a block's start lag can be told from where the loop was. The lag
  * itself is estimated from the block starts: each start's distance past one period after the previous, never below 0. */
 #define LAT_W 16u
-#define LAT_P 139260u                     /* a period of 32 samples, a little above the 139,232-139,250 measured */
+#define LAT_P 139400u                     /* above a 32-sample period (median 139,298, 139,232..139,440 measured): never drifts up */
 static struct {                                   /* as 0x7F0B reads it: a header, then the two rings, then the firmware's */
     uint32_t n, hwm, hist[10], p, primask, iser0, iser1, lag_hwm, pump_hwm, pump_from, pump_to;
     uint32_t first[16][2][LAT_W], last[16][2][LAT_W], extra[48];
