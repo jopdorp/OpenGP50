@@ -226,10 +226,10 @@ static void spi1_init(void) {
     REG(DMA0 + 0x224) = 0x22u;
     REG(DMA0 + 0x28) = 0xFFu;
     REG(DMA0 + 0x24) = 1u;
-    REG(SPI1 + 0x04) = 0x000CC110u;
-    REG(SPI1 + 0x10) = GP5_SPI1_CLOCK;
+    REG(SPI1 + 0x04) = 0x0007C110u;           /* bits 16-19: 2n DSP cycles a bit, stock 0xC = 8 MHz; 7 = 13.7 MHz, */
+    REG(SPI1 + 0x10) = GP5_SPI1_CLOCK;        /* one step below 16 MHz, which is clean, and 19.2, which is not (session 22) */
     REG(SPI1 + 0x08) = LINK_N;
-    REG(SPI1 + 0x04) = 0x000CC110u;
+    REG(SPI1 + 0x04) = 0x0007C110u;
 #ifdef GP5_SPI_SWEEP
     for (uint32_t i = 46; i < 62; i++) ST[i] = 0;
 #endif
