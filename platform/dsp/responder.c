@@ -38,6 +38,7 @@
 
 #define GP5_PLATFORM_VERSION 0x00010000u   /* 1.0: answered to the version query (the screen shows V00010000) */
 #define REG(a) (*(volatile uint32_t *)(a))
+#define BOOT __attribute__((cold, noinline))     /* start-up and rare paths: small rather than fast (the DSP flash is full) */
 #define ST ((volatile uint32_t *)0x20007F00u)
 #define LOGW ((volatile uint32_t *)0x20007000u)
 #define LOG_MAX 480u
@@ -49,7 +50,7 @@
 #define BAUD 460800u
 #define DSP_VERSION 0x01010006u /* "V106" */
 
-void resp_main(void) __attribute__((noreturn, used));
+void resp_main(void) __attribute__((noreturn, used, cold));
 
 /* No C library: GCC lowers struct copies and zero-init to these calls. volatile pointers stop GCC
  * from turning the loops back into calls to themselves. */
@@ -80,19 +81,25 @@ void *memmove(void *d, const void *s, unsigned int n) {
     else { p += n; q += n; while (n--) *--p = *--q; }
     return d;
 }
-void default_handler(void) __attribute__((noreturn));
+void default_handler(void);
 
 /* Start-up: stack, floating-point unit on (full access for both privilege levels), then the C variables:
  * .data copied from flash, .bss and the GP5_LARGE buffers zeroed, GP5_CODE_RAM code copied from flash (link.ld). */
 extern uint32_t __data_start[], __data_end[], __data_load[], __bss_start[], __bss_end[], __large_start[], __large_end[];
 extern uint32_t __code_ram_start[], __code_ram_end[], __code_ram_load[];
-static void __attribute__((noreturn, used)) c_start(void) {
+static void __attribute__((noreturn, used, cold)) c_start(void) {
     uint32_t *d = __data_start;
     const uint32_t *s = __data_load;
     while (d < __data_end) *d++ = *s++;
     for (d = __bss_start; d < __bss_end; ) *d++ = 0;
     for (d = __large_start; d < __large_end; ) *d++ = 0;
     for (d = __code_ram_start, s = __code_ram_load; d < __code_ram_end; ) *d++ = *s++;
+#if GP5_AUDIO_IRQ
+    {   uint32_t sp;                                    /* the stack's high-water mark: untouched words keep the paint */
+        __asm volatile("mov %0, sp" : "=r"(sp));
+        for (d = (uint32_t *)0x20005C00u; (uint32_t)d < sp - 64u; ) *d++ = 0x5AC5A5C5u;
+    }
+#endif
     __asm volatile("dsb\n" "isb\n" ::: "memory");
     resp_main();
 }
@@ -149,8 +156,24 @@ static void uart_pump(void) {
 #define RX_BUF ((uint8_t *)0x20006C00u)
 #define RX_MAX 512u
 static uint32_t rx_have;
-static void uart_service(void) {
+#if GP5_AUDIO_IRQ >= 2
+/* With the block in the audio interrupt the UART's receive interrupt (uart_rx_irq) fills this ring and only the main
+ * loop empties it; while that interrupt is off (before audio.h irq_start, or masked by uart_rx_irq) the main loop reads
+ * the FIFO itself. */
+#define RXR_N 256u
+static uint8_t rxr[RXR_N];
+static volatile uint32_t rxr_in, rxr_out, rx_irq_on, rx_idle;
+#endif
+static BOOT void uart_service(void) {
     uart_pump();
+#if GP5_AUDIO_IRQ >= 2
+    uint32_t by_irq = rx_irq_on;   /* read first: bytes the handler took before it stopped go out before the FIFO's */
+    while (rxr_out != rxr_in) {
+        if (rx_have < RX_MAX) RX_BUF[rx_have++] = rxr[rxr_out & (RXR_N - 1u)];
+        rxr_out++;
+    }
+    if (by_irq) return;
+#endif
     for (uint32_t n = (REG(UART_DSP + 0x0C) >> 4) & 0x1Fu; n; n--) {
         uint8_t b = (uint8_t)REG(UART_DSP + 0x00);
         if (rx_have < RX_MAX) RX_BUF[rx_have++] = b;
@@ -165,10 +188,11 @@ static RAM_CODE void uart_put(uint8_t b) {          /* sent by uart_service: a r
 }
 
 static void send_frame(const uint8_t *payload, uint32_t n);
+#ifndef GP5_LATE_LATCH
 #define GP5_FMT_NO_FLOAT                            /* no %f here: it pulls in the double-precision library (3 KB of the DSP's flash) */
 #include "gp5_fmt.h"
 #include <stdarg.h>
-static void gp5_log(const char *fmt, ...) {         /* gp5_dsp.h: a log line as frame 0x4F10 [cmd][len][text] */
+static BOOT void gp5_log(const char *fmt, ...) {         /* gp5_dsp.h: a log line as frame 0x4F10 [cmd][len][text] */
     uint8_t f[4 + 101];
     va_list ap;
     unsigned n;
@@ -178,6 +202,7 @@ static void gp5_log(const char *fmt, ...) {         /* gp5_dsp.h: a log line as 
     f[0] = 0x10; f[1] = 0x4F; f[2] = (uint8_t)(4 + n); f[3] = 0;
     send_frame(f, 4 + n);
 }
+#endif
 static RAM_CODE void send_frame(const uint8_t *payload, uint32_t n) {
     uint32_t len = n + 4u;
     audio_run();
@@ -219,7 +244,7 @@ static void log_frame(uint32_t cmd, const uint8_t *args, uint32_t nargs) {
  * a reply or a frame being checked holds the next block back by a slice of it, not the whole of it. */
 static uint8_t audio_on, audio_in;
 static __attribute__((noinline)) void audio_run(void) {
-    if (!audio_on || audio_in) return;
+    if (!audio_on || audio_in || BLOCK_IN_IRQ) return;
     LAT(lat_caller = (uint32_t)(uintptr_t)__builtin_return_address(0));
     audio_in = 1;
     audio_poll();
@@ -227,6 +252,29 @@ static __attribute__((noinline)) void audio_run(void) {
 }
 #else
 static void audio_run(void) {}
+#endif
+#if GP5_AUDIO_IRQ >= 2
+static __attribute__((section(".data_fast"), noinline)) void uart_rx_irq(void) {
+    uint32_t n = (REG(UART_DSP + 0x0C) >> 4) & 0x1Fu;
+    IRQ_ST[8]++;
+    if (!n && ++rx_idle > 64u) REG(0xE000E180u) = 1u << 8, rx_irq_on = 0;   /* entries with nothing to read: polling */
+    for (; n; n--) {
+        uint8_t b = (uint8_t)REG(UART_DSP + 0x00);
+        if (rxr_in - rxr_out < RXR_N) rxr[rxr_in++ & (RXR_N - 1u)] = b;
+        else IRQ_ST[9]++;
+        rx_idle = 0;
+    }
+}
+static uint32_t hold_t;
+static __attribute__((noinline)) void gp5_hold(void) {
+    __asm volatile("msr basepri, %0" :: "r"(0x80u) : "memory");
+    hold_t = REG(0xE0001004u);
+}
+static void gp5_release(void) {
+    uint32_t t = REG(0xE0001004u) - hold_t;
+    __asm volatile("msr basepri, %0" :: "r"(0u) : "memory");
+    if (t > IRQ_ST[5]) IRQ_ST[5] = t;
+}
 #endif
 #ifndef LAT
 #define LAT(x)
@@ -274,7 +322,14 @@ static RAM_CODE void lat_dump(const uint8_t *p, uint32_t n) {
     uint8_t f[8 + 28] = { 0x0B, 0x7F, sizeof f, 0 };
     uint32_t from = n >= 8 ? get32(p + 4) : 0, k;
     __asm volatile("mrs %0, primask" : "=r"(lat.primask));
-    lat.iser0 = REG(0xE000E100u), lat.iser1 = REG(0xE000E104u);
+    lat.iser0 = REG(0xE000E100u) | REG(0xE000E104u);
+    if (from == 0xFFFFFFFFu) lat.hwm = lat.lag_max = lat.lag_hwm = lat.pump_hwm = 0;   /* [all ones]: the worst marks again */
+    if (from == 0xFFFFFFFDu) link_in_place ^= 3u;
+#if GP5_AUDIO_IRQ
+    if (from == 0xFFFFFFFFu) lat.irq[2] = lat.irq[3] = lat.irq[5] = 0;
+    lat.irq[7] = stack_used();
+#endif
+    if (from == 0xFFFFFFFEu) for (k = 0; k < LAT_W; k++) lat.snap[k] = lat_rec[lat_cur ^ 1u][k];   /* the last block's */
     for (k = 0; k < 4; k++) f[4 + k] = (uint8_t)(from >> (8 * k));
     for (k = 0; k < 28; k++) f[8 + k] = from + k / 4 < sizeof lat / 4 ? (uint8_t)((&lat.n)[from + k / 4] >> (8 * (k % 4))) : 0;
     send_frame(f, sizeof f);
@@ -340,6 +395,9 @@ static void handle(const uint8_t *p, uint32_t n) {
         return;
 #endif
     case 0x7F05:                      /* the control processor is about to hand over to its loader: go quiet */
+#if GP5_AUDIO_IRQ
+        if (irq_on) irq_fallback(4);
+#endif
         dsp_quiet = 1;
 #ifdef AUDIO_SPI1
         spi1_quiet();
@@ -371,15 +429,23 @@ static void handle(const uint8_t *p, uint32_t n) {
 #ifdef GP5_LATE_LATCH
     case 0x7F0B: lat_dump(p, n); break;   /* late-block latch (audio.h) */
 #endif
+#if GP5_AUDIO_IRQ
+    case 0x7F0C:                      /* the audio interrupt off, back to polling (audio.h irq_fallback 5) -> ACK */
+        if (irq_on) irq_fallback(5);
+        send_ack();
+        break;
+#endif
     case 0x7F04: {                    /* DSP load: [cmd][28][cycles last block][worst since boot][late blocks]
                                          [variables in use, bytes][GP5_LARGE in use, bytes] (1.0: the last two) */
         uint8_t r[24] = { 0x04, 0x7F, 24, 0 };
+        gp5_hold();
         uint32_t v[5] = { ST[29], ST[30], ST[31], (uint32_t)((uintptr_t)__bss_end - (uintptr_t)__data_start),
                          (uint32_t)((uintptr_t)__large_end - (uintptr_t)__large_start) };
-        for (uint32_t i = 0; i < 20; i++) r[4 + i] = (uint8_t)(v[i / 4] >> (8 * (i % 4)));
         if (n >= 8 && get32(p + 4) == 1u) { ST[30] = 0; ST[31] = 0; }   /* [1]: start the worst and late counts again */
+        gp5_release();
+        for (uint32_t i = 0; i < 20; i++) r[4 + i] = (uint8_t)(v[i / 4] >> (8 * (i % 4)));
         send_frame(r, sizeof r);
-#if BOARD_CODEC_I2C && defined(AUDIO_PASSTHROUGH)
+#if BOARD_CODEC_I2C && defined(AUDIO_PASSTHROUGH) && !defined(GP5_LATE_LATCH)
         if (n >= 8 && get32(p + 4) == 2u)
             gp5_log("audio codec NACK=%03x blocks=%lu DMA raw=%08lx pending=%lx", gp50_codec_nacks,
                     (unsigned long)ST[13], (unsigned long)REG(ADMA + 0x1C), (unsigned long)a_done);
@@ -393,7 +459,7 @@ static void handle(const uint8_t *p, uint32_t n) {
         uint32_t s = n >= 20 ? get32(p + 4) : CAP_N + 1u, r = n >= 20 ? get32(p + 8) : 0, room = CAP_N;
         uint8_t f[12] = { 0x08, 0x7F, 12, 0 };
         f[4] = s <= room && r <= room - s && get32(p + 16) <= 16u;
-        if (f[4]) { cap_src_len = s; cap_tap = get32(p + 12); cap_shift = get32(p + 16); cap_src_pos = 0; cap_pos = 0; cap_len = r; }
+        if (f[4]) { gp5_hold(); cap_src_len = s; cap_tap = get32(p + 12); cap_shift = get32(p + 16); cap_src_pos = 0; cap_pos = 0; cap_len = r; gp5_release(); }
         for (uint32_t i = 0; i < 4; i++) f[8 + i] = (uint8_t)(room >> (8 * i));
         send_frame(f, sizeof f);
         break;
@@ -426,7 +492,7 @@ static void handle(const uint8_t *p, uint32_t n) {
 #if BOARD_CODEC_I2C && defined(AUDIO_PASSTHROUGH)
         if (ST[7] == 1 && gp50_codec_nacks) gp5_log("audio codec NACK=%03x", gp50_codec_nacks);
 #endif
-#ifdef GP5_FW_ID
+#if defined(GP5_FW_ID) && !defined(GP5_LATE_LATCH)   /* the latch takes its flash; 0x7F04 has the same numbers */
         {   static int told;                  /* once: what runs here (it reaches the control processor's log) */
             if (!told) {
                 told = 1;
@@ -458,7 +524,9 @@ void resp_main(void) {
     } else {
         boots = 1u;
         for (int i = 4; i < 32; i++) ST[i] = 0;
+        ST[35] = 0;                   /* IRQ_FAULT (audio.h): kept over a DSP reset only */
     }
+    ST[34] = 0;
     ST[1] = 0;
     ST[2] = boots;
     ST[3] = 0;
@@ -492,10 +560,16 @@ void resp_main(void) {
 #else
     audio_on = 1;
 #endif
+#if GP5_AUDIO_IRQ
+    if (audio_on) irq_start();
+#endif
 #endif
     uint8_t *const buf = RX_BUF;
     for (;;) {
         ST[1]++;
+#if GP5_AUDIO_IRQ >= 2
+        irq_watch();
+#endif
         audio_run();
         uart_service();
         if (REG(0xE000E010u) & 0x10000u) send_report();
@@ -510,7 +584,7 @@ void resp_main(void) {
                 continue;
             }
             if (rx_have < len) break;
-            LAT(lat_cmd = (uint32_t)buf[4] | (uint32_t)buf[5] << 8);
+            LAT(lat_cmd = (uint32_t)buf[4] | (uint32_t)buf[5] << 8 | (buf[8] & 7u) << 16 | (buf[10] & 63u) << 26);   /* + a SET's id, value */
             if (crc8(buf + 4, len - 4u) == buf[0]) { ST[6]++; handle(buf + 4, len - 4u); }
             else ST[8]++;
             for (uint32_t k = len; k < rx_have; k++) {     /* rx_have may grow inside a yield: read each pass */
@@ -523,8 +597,22 @@ void resp_main(void) {
     }
 }
 
-void default_handler(void) {
-    ST[3] = 0xDEAD0000u | (REG(0xE000ED04u) & 0x1FFu);
+/* An exception nobody handles. With the audio interrupt (GP5_AUDIO_IRQ): an unexpected line is masked and the code
+ * carries on; a fault while the interrupt is on masks everything and resets the DSP, whose next start stays polled
+ * (audio.h IRQ_FAULT). A fault in plain polling stops here as it always has. */
+__attribute__((cold)) void default_handler(void) {
+    uint32_t v = REG(0xE000ED04u) & 0x1FFu;
+    ST[3] = 0xDEAD0000u | v;
+#if GP5_AUDIO_IRQ
+    if (v >= 16u) { REG(0xE000E180u + 4u * ((v - 16u) >> 5)) = 1u << ((v - 16u) & 31u); return; }
+    if (irq_on) {
+        __asm volatile("cpsid i" ::: "memory");
+        REG(0xE000E184u) = 2u;
+        IRQ_FAULT = IRQ_FAULT_TAG | v;
+        REG(0xE000ED0Cu) = 0x05FA0004u;           /* SYSRESETREQ */
+        __asm volatile("dsb" ::: "memory");
+    }
+#endif
     for (;;) {}
 }
 
@@ -532,5 +620,19 @@ __attribute__((section(".vectors"), used))
 void (*const vectors[16 + 48])(void) = {
     (void (*)(void))0x20006C00u,
     reset_handler,
+#if GP5_AUDIO_IRQ
+#if GP5_AUDIO_IRQ >= 2
+    [2 ... 13] = default_handler,
+    [14] = audio_pendsv,
+    [15 ... 16 + 7] = default_handler,
+    [16 + 8] = uart_rx_irq,
+    [16 + 9 ... 16 + 32] = default_handler,
+#else
+    [2 ... 16 + 32] = default_handler,
+#endif
+    [16 + 33] = audio_irq,
+    [16 + 34 ... 16 + 47] = default_handler,
+#else
     [2 ... 16 + 47] = default_handler,
+#endif
 };

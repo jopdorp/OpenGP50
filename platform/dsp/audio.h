@@ -58,16 +58,16 @@ static uint32_t link_clean;
  * itself is estimated from the block starts: each start's distance past one period after the previous, never below 0. */
 #define LAT_W 16u
 #define LAT_P 139400u                     /* above a 32-sample period (median 139,298, 139,232..139,440 measured): never drifts up */
-static struct {                                   /* as 0x7F0B reads it: a header, then the two rings, then the firmware's */
-    uint32_t n, hwm, hist[10], p, primask, iser0, iser1, lag_hwm, pump_hwm, pump_from, pump_to;
-    uint32_t first[16][2][LAT_W], last[16][2][LAT_W], extra[48];
+static struct {           /* as 0x7F0B reads it: a header, the two rings, the firmware's, the longest gap's frame, a block */
+    uint32_t n, hwm, hist[10], p, primask, iser0, lag_max, lag_hwm, pump_hwm, pump_from, pump_to;
+    uint32_t first[16][2][LAT_W], last[16][2][LAT_W], extra[48], pump_cmd, snap[LAT_W], irq[10];
 } lat;
 static uint32_t lat_rec[2][LAT_W], lat_cur, lat_t0, lat_lag, lat_poll_t, lat_gap, lat_from, lat_to, lat_done;
 static RAM_CODE void lat_poll(uint32_t f) {
     uint32_t now = REG(0xE0001004u);
     lat_gap = now - lat_poll_t, lat_poll_t = now, lat_from = lat_to, lat_to = lat_caller;
     if (f && !a_done) lat_done = now;
-    if (lat_gap > lat.pump_hwm && link_up) lat.pump_hwm = lat_gap, lat.pump_from = lat_from, lat.pump_to = lat_to;
+    if (lat_gap > lat.pump_hwm && link_up) lat.pump_hwm = lat_gap, lat.pump_from = lat_from, lat.pump_to = lat_to, lat.pump_cmd = lat_cmd;
 }
 static RAM_CODE uint32_t *lat_start(uint32_t t0) {
     uint32_t *r = lat_rec[lat_cur], primask, x = lat_lag + (t0 - lat_t0);
@@ -92,6 +92,7 @@ static RAM_CODE void lat_block(uint32_t *r, uint32_t dt, int late) {
         lat.hist[h < 6000u ? 0u : h >= 11000u ? 9u : 1u + (h - 6000u) / 625u]++;
         if (dt > lat.hwm) lat.hwm = dt;
         if (lat_lag + dt > lat.lag_hwm) lat.lag_hwm = lat_lag + dt;
+        if (lat_lag > lat.lag_max) lat.lag_max = lat_lag;
     }
     if (late && link_up) {
         uint32_t (*e)[LAT_W] = lat.last[lat.n % 16u];
@@ -107,6 +108,138 @@ static RAM_CODE void lat_block(uint32_t *r, uint32_t dt, int late) {
 #define LAT(x)
 #endif
 
+#if GP5_AUDIO_IRQ
+/* The audio DMA's interrupt, IRQ33, as the factory takes it (its handler at 0x200013ba: return unless +0, ack +4 into
+ * +8 and gather the done bits, else clear +0x0C into +0x10). GP5_AUDIO_IRQ 1 (image 54a): the handler only acks,
+ * gathers and timestamps; the main loop's poll still runs the block, one per completed set of four bits. 2: as the
+ * factory (0x200011a8 -> 0x20001108, then PendSV): the handler also arms the next half the moment the fourth bit is in
+ * and pends PendSV, which runs the block under it, so a long block or a gp5_hold never delays the DMA. The line is
+ * masked again for good, back to plain polling, when done bits sit unacked for two blocks (IRQ_FALLBACK 1), the handler
+ * runs more than 32 times in one block (2), the boot before faulted with it on (3), or (GP5_AUDIO_IRQ 2) the main loop
+ * made no pass in 64 blocks (6). */
+#define IRQ_FALLBACK  ST[34]
+#define IRQ_FAULT     ST[35]                      /* IRQ_FAULT_TAG | exception number, kept over a DSP reset */
+#define IRQ_FAULT_TAG 0x1F0A5700u
+#define IRQ_P         (191900000u / GP5_SAMPLE_RATE * GP5_BLOCK)
+#define STACK_LOW     0x20005C00u
+#define STACK_PAINT   0x5AC5A5C5u
+#ifdef GP5_LATE_LATCH
+#define IRQ_ST lat.irq   /* IRQs, blocks (the two give the rate), most IRQs in one block, worst and last lag from the fourth
+                          * done bit (2: the entry) to the block, last lag from the first bit (2: longest gp5_hold),
+                          * fallback | fault << 8, stack bytes used, UART receive IRQs, received bytes lost (2) */
+#else
+static uint32_t IRQ_ST[10];
+#endif
+#if GP5_AUDIO_IRQ >= 2
+#define BLOCK_IN_IRQ irq_on
+#define BLOCK_UART() do { if (!irq_on) uart_service(); } while (0)   /* in the interrupt the main loop sends */
+#endif
+static volatile uint32_t irq_on, irq_acc, irq_ready, irq_n, irq_in_block, irq_t_first, irq_t_all, irq_fin;
+static uint32_t irq_seen_t, irq_seen_n, irq_taken;
+static int audio_poll(void);
+static void audio_arm(uint32_t half);
+/* in the variables RAM (0x2000xxxx), where the factory keeps its handlers: the code RAM is full */
+static __attribute__((section(".data_fast"), noinline)) void audio_irq(void) {
+    uint32_t t = REG(0xE0001004u), f;
+    if (irq_on && (irq_n++, ++irq_in_block > 32u)) { REG(0xE000E184u) = 2u; IRQ_FALLBACK = 2; return; }   /* the main loop falls back */
+    if (!REG(ADMA + 0x00)) return;
+    if ((f = REG(ADMA + 0x04)) != 0) {
+        REG(ADMA + 0x08) = f;
+        if (!irq_acc) irq_t_first = t;
+        if ((irq_acc |= f & 0xFu) == 0xFu) {
+            irq_acc = 0, irq_t_all = t, irq_ready++;
+#if GP5_AUDIO_IRQ >= 2
+            irq_fin = a_half, a_half ^= 1u;
+            audio_arm(a_half);
+            if (irq_on) REG(0xE000ED04u) = 1u << 28;
+#endif
+        }
+    } else if ((f = REG(ADMA + 0x0C)) != 0) REG(ADMA + 0x10) = f;
+}
+#if GP5_AUDIO_IRQ >= 2
+static void audio_pendsv(void) {
+    static uint32_t main_n, main_still;           /* the main loop's passes (ST[1]): none for 64 blocks with the link up,
+                                                   * it is starved (before, every block waits out the wire) */
+    if (!irq_on || !audio_poll()) return;
+    if (!link_up || ST[1] != main_n) main_n = ST[1], main_still = 0;
+    else if (++main_still > 64u) { REG(0xE000E184u) = 2u; IRQ_FALLBACK = 6; }
+}
+#endif
+static BOOT void irq_fallback(uint32_t why) {
+    REG(0xE000E184u) = 2u;
+    __asm volatile("dsb\n" "isb\n" ::: "memory");
+    irq_on = 0;
+    IRQ_FALLBACK = why;
+#if GP5_AUDIO_IRQ == 1
+    a_done = irq_ready != irq_taken ? 0xFu : irq_acc;   /* what the handler acked goes to the poll */
+#else
+    REG(0xE000ED04u) = 1u << 27;                  /* polled, audio_poll takes the handler's sets itself */
+#endif
+}
+static BOOT void irq_start(void) {
+    if ((IRQ_FAULT & ~0xFFu) == IRQ_FAULT_TAG) { IRQ_FALLBACK = 3; return; }
+#if GP5_AUDIO_IRQ >= 2
+    REG(0xE000EF34u) = 0xC0000000u;               /* FPCCR: the FPU's registers saved on entry, lazily (its reset value) */
+    REG(0xE000E421u) = 0x40u;                     /* the DMA and the UART's receive over the block (PendSV) */
+    REG(0xE000ED22u) = 0x80u;
+    REG(0xE000E408u) = 0x40u;
+    REG(0xE000E280u) = 1u << 8;
+    rx_irq_on = 1;
+    REG(0xE000E100u) = 1u << 8;
+    irq_on = 1;
+#else
+    REG(0xE000E421u) = 0x40u;                     /* IRQ33's priority, as the factory sets it */
+    irq_acc = a_done, a_done = 0, irq_on = 1;
+#endif
+    REG(0xE000E284u) = 2u;
+    REG(0xE000E104u) = 2u;
+    __asm volatile("cpsie i" ::: "memory");
+}
+/* the main loop's watch: back to polling when the handler asked for it, or done bits wait two blocks with no entry */
+static BOOT void irq_watch(void) {
+    uint32_t now = REG(0xE0001004u);
+    if (!irq_on) return;
+    if (IRQ_FALLBACK) irq_fallback(IRQ_FALLBACK);
+    else if (!(REG(ADMA + 0x04) & 0xFu) || irq_n != irq_seen_n) irq_seen_n = irq_n, irq_seen_t = now;
+    else if (now - irq_seen_t > 2u * IRQ_P) irq_fallback(1);
+}
+#if GP5_AUDIO_IRQ == 1
+/* the poll's side: -1 the line is off (plain polling), 0 no block yet, 1 a block's four done bits are in */
+static __attribute__((noinline)) int irq_take(void) {
+    irq_watch();
+    if (!irq_on) return -1;
+    if (irq_ready == irq_taken) return 0;
+    irq_taken++;
+    if (irq_in_block > IRQ_ST[2]) IRQ_ST[2] = irq_in_block;
+    irq_in_block = 0;
+    return 1;
+}
+#endif
+#ifdef GP5_LATE_LATCH
+static __attribute__((noinline)) void irq_block(uint32_t t0) {
+    if (irq_on) {
+        uint32_t lag = t0 - irq_t_all;
+        IRQ_ST[4] = lag;
+        if (link_up && lag > IRQ_ST[3]) IRQ_ST[3] = lag;
+#if GP5_AUDIO_IRQ == 1
+        IRQ_ST[5] = t0 - irq_t_first;
+#endif
+    }
+    IRQ_ST[0] = irq_n, IRQ_ST[1] = ST[13];
+    IRQ_ST[6] = IRQ_FALLBACK | (IRQ_FAULT & 0xFFu) << 8;
+}
+#endif
+static BOOT uint32_t stack_used(void) {
+    const uint32_t *p = (const uint32_t *)STACK_LOW;
+    while (*p == STACK_PAINT) p++;
+    return 0x20006C00u - (uint32_t)p;
+}
+#endif
+#ifndef BLOCK_IN_IRQ
+#define BLOCK_IN_IRQ 0
+#define BLOCK_UART() uart_service()
+#endif
+
 static void audio_arm(uint32_t half) {
     for (uint32_t i = 0; i < 4; i++) {
         uint32_t d = ACH_DESC[i];
@@ -118,7 +251,7 @@ static void audio_arm(uint32_t half) {
     }
 }
 
-static void audio_init(void) {
+static BOOT void audio_init(void) {
 #ifdef GP5_FIRMWARE
 #ifdef GP5_HAS_PARAMS
     for (uint32_t k = 0; k < GP5_NPARAMS; k++) gp5_param_values[k] = gp5_param_table[k].def;   /* until the control processor's */
@@ -212,7 +345,7 @@ static uint32_t link_lag = 0xFFFFFFFFu;  /* bytes before the sync word in the la
 #ifndef GP5_SPI1_CLOCK
 #define GP5_SPI1_CLOCK 0x3EAu            /* SPI-1 +0x10 as stock sets it: about 8 MHz (191 DSP cycles a byte) */
 #endif
-static void spi1_init(void) {
+static BOOT void spi1_init(void) {
     for (uint32_t a = RAW_RX; a < RAW_TX + LINK_N; a += 4) REG(a) = 0;
     REG(RAW_TX) = LINK_SYNC_D;
     REG(DMA0 + 0x108) = SPI1;   REG(DMA0 + 0x10C) = RAW_RX;
@@ -242,27 +375,32 @@ static void spi1_init(void) {
  * next exchange, so the words of the exchange that started this block are read once it has finished: the first
  * gp5_link_in() of a block waits for it (at most a block; ST[32] counts the waits that ran out). */
 static uint8_t link_taken;
+/* Read in place (image 55): the next exchange is received 0-3 bytes on so its words land on word boundaries, and the
+ * firmware reads them where the DMA put them instead of a byte copy. link_in_place 0 (latch [all ones - 2]) receives
+ * at RAW_RX as before: words that land off a word boundary are copied byte by byte. */
+static uint32_t link_in_place;                 /* the shift mask: 3 on, 0 off */
+static uint32_t rx_at = RAW_RX, link_in = LINK_IN;
 static void spi1_take(void);
 static void link_take(void) {
     if (link_taken) return;
     link_taken = 1;
-    const volatile uint8_t *r = (const volatile uint8_t *)RAW_RX;   /* the DMA's busy bit clears after a byte: wait */
+    const volatile uint8_t *r = (const volatile uint8_t *)rx_at;    /* the DMA's busy bit clears after a byte: wait */
     uint32_t t0 = REG(0xE0001004u), o = 0;                          /* for the control processor's word after its last */
     for (;; o = o < LINK_PAD ? o + 1u : 0u) {
         const volatile uint8_t *w = r + o + 4u + 4u * LINK_T;
         if (((uint32_t)w[0] | (uint32_t)w[1] << 8 | (uint32_t)w[2] << 16 | (uint32_t)w[3] << 24) == ~LINK_SYNC_N) break;
         if (REG(0xE0001004u) - t0 > 191900000u / GP5_SAMPLE_RATE * GP5_BLOCK) { ST[32]++; link_clean = 0; break; }
-        uart_service();                                             /* the command link meanwhile (responder.c) */
+        BLOCK_UART();                                               /* the command link meanwhile (responder.c) */
     }
     spi1_take();
 }
-__attribute__((unused)) static const int32_t *gp5_link_in(void) { link_take(); return (const int32_t *)LINK_IN; }
+__attribute__((unused)) static const int32_t *gp5_link_in(void) { link_take(); return (const int32_t *)link_in; }
 /* The words before word `at` of this block's exchange as soon as word `at` reads `tag`, without waiting for the rest
  * (a series stage on the control processor puts its answer first): copied into LINK_IN, 0 when they are not in by the
  * time the wire brings that many bytes, plus a quarter. The DMA writes the bytes in order as they arrive. */
 static uint32_t link_t0;
 __attribute__((unused)) static const int32_t *gp5_link_head(uint32_t at, uint32_t tag) {
-    const volatile uint8_t *r = (const volatile uint8_t *)RAW_RX;
+    const volatile uint8_t *r = (const volatile uint8_t *)rx_at;
     const uint32_t wait = (LINK_PAD + 8u + 4u * at) * 240u;     /* 192 DSP cycles a byte at stock's clock, + 1/4 */
     uint32_t o = 0;
     do {
@@ -272,12 +410,13 @@ __attribute__((unused)) static const int32_t *gp5_link_head(uint32_t at, uint32_
         if (o <= LINK_PAD) {
             const volatile uint8_t *w = r + o + 4u + 4u * at;
             if (((uint32_t)w[0] | (uint32_t)w[1] << 8 | (uint32_t)w[2] << 16 | (uint32_t)w[3] << 24) == tag) {
+                if (!((uint32_t)(r + o) & 3u)) return (const int32_t *)(r + o + 4u);
                 volatile uint8_t *d = (volatile uint8_t *)LINK_IN;
                 for (uint32_t i = 0; i < 4u * at; i++) d[i] = r[o + 4u + i];
                 return (const int32_t *)LINK_IN;
             }
         } else o = 0;
-        uart_service();
+        BLOCK_UART();
     } while (REG(0xE0001004u) - link_t0 < wait);
     return 0;
 }
@@ -298,9 +437,10 @@ static void fw_link_early(const int32_t *in, int32_t *out);
 __attribute__((unused)) static int32_t *gp5_link_out(void) { return (int32_t *)(RAW_TX + 4u); }
 #endif
 static void spi1_take(void) {                             /* before fw_process(): find the sync word, copy */
-    const volatile uint8_t *r = (const volatile uint8_t *)RAW_RX;
+    const volatile uint8_t *r = (const volatile uint8_t *)rx_at;
     volatile uint8_t *d = (volatile uint8_t *)LINK_IN;
     uint32_t o;
+    link_in = LINK_IN;
     for (o = 0; o <= LINK_PAD; o++)
         if (r[o] == (uint8_t)LINK_SYNC_N && r[o + 1] == (uint8_t)(LINK_SYNC_N >> 8) &&
             r[o + 2] == (uint8_t)(LINK_SYNC_N >> 16) && r[o + 3] == (uint8_t)(LINK_SYNC_N >> 24)) break;
@@ -311,7 +451,8 @@ static void spi1_take(void) {                             /* before fw_process()
     }
     link_lag = o;
     if (!link_up && ++link_clean >= 64u) link_up = ST[13];
-    if (!(o & 3u)) for (uint32_t i = 0; i < LINK_T; i++) REG(LINK_IN + 4u * i) = REG(RAW_RX + o + 4u + 4u * i);
+    rx_at = RAW_RX + ((0u - o) & link_in_place);
+    if (!((uint32_t)(r + o) & 3u)) link_in = (uint32_t)(r + o + 4u);
     else for (uint32_t i = 0; i < LINK_T * 4u; i++) d[i] = r[o + 4u + i];
 }
 /* Before a hand-over (0x7F05): SPI-1 back to the state of a firmware without the link (control 0x21000, as measured)
@@ -363,13 +504,13 @@ static void spi1_block(void) {
     spi_sweep();
 #endif
 #ifdef GP5_LINK_PIPELINED
-    for (uint32_t i = 0; i < LINK_PAD + 4u; i += 4u)      /* no stale sync or end word for gp5_link_head, link_take */
+    for (uint32_t i = 0; i < LINK_PAD + 8u; i += 4u)      /* no stale sync or end word for gp5_link_head, link_take */
         REG(RAW_RX + i) = 0, REG(RAW_RX + 4u + 4u * LINK_T + i) = 0;
 #endif
     REG(SPI1 + 0x04) &= ~0x1000u;                         /* stock 0x7dfc */
     REG(SPI1 + 0x08) = LINK_N;
     REG(DMA0 + 0x114) = LINK_N;
-    REG(DMA0 + 0x108) = SPI1;   REG(DMA0 + 0x10C) = RAW_RX;
+    REG(DMA0 + 0x108) = SPI1;   REG(DMA0 + 0x10C) = rx_at;
     REG(DMA0 + 0x100) = 0x800200C1u;
     REG(DMA0 + 0x134) = LINK_N;
     REG(DMA0 + 0x128) = RAW_TX; REG(DMA0 + 0x12C) = SPI1;
@@ -402,7 +543,7 @@ static int32_t usb_direct_g = 65536;                           /* Q16, the level
 static volatile uint32_t usb_play_cut;                         /* Q16 taken off the computer's playback (0x7F06 word 2) */
 static int32_t usb_play_g = 65536;
 static void usb_audio_block(int32_t *bl, int32_t *br) {
-    const volatile uint32_t *play = (const volatile uint32_t *)(LINK_IN + 4u * GP5_USB_PLAY_AT);
+    const volatile uint32_t *play = (const volatile uint32_t *)(gp5_link_in() + GP5_USB_PLAY_AT);
 #ifndef GP5_USB_RECORD_CONTROL
     int32_t *rec = gp5_link_out() + GP5_USB_REC_AT;
     for (int i = 0; i < (int)GP5_BLOCK; i++)
@@ -480,6 +621,23 @@ static void cap_record(const int32_t *x) {
 #define LEVEL_GLIDE 4096                                       /* Q16 level per block */
 static int audio_poll(void) {
     ST[18] = REG(ADMA + 0x1C);
+#if GP5_AUDIO_IRQ >= 2
+    if (!irq_on) audio_irq();                     /* polled: the handler's own take, arm included */
+    LAT(lat_poll(0));
+    if (irq_ready == irq_taken) return 0;
+    irq_taken = irq_ready, irq_in_block = 0;      /* the handler armed over a late block: the latest half */
+    LAT(lat_done = irq_t_first);
+    uint32_t fin = irq_fin;
+#else
+#if GP5_AUDIO_IRQ == 1
+    int by_irq = irq_take();
+    if (by_irq >= 0) {
+        LAT(lat_poll(0));
+        if (!by_irq) return 0;
+        LAT(lat_done = irq_t_first);
+    } else
+#endif
+    {
     LAT(lat_poll(REG(ADMA + 0x04) & 0xFu));
     if (!REG(ADMA + 0x00)) return 0;
     uint32_t f = REG(ADMA + 0x04) & 0xFu;
@@ -488,9 +646,11 @@ static int audio_poll(void) {
     a_done |= f;
     if (a_done != 0xFu) return 0;
     a_done = 0;
+    }
     uint32_t fin = a_half;
     a_half = fin ^ 1u;
     audio_arm(fin ^ 1u);
+#endif
     volatile uint32_t *inL = (volatile uint32_t *)(ABUF + 0x000u + 4u * GP5_BLOCK * fin);
     volatile uint32_t *inR = (volatile uint32_t *)(ABUF + 0x200u + 4u * GP5_BLOCK * fin);
     volatile uint32_t *outL = (volatile uint32_t *)(ABUF + 0x400u + 4u * GP5_BLOCK * fin);
@@ -512,6 +672,9 @@ static int audio_poll(void) {
         int32_t blk[GP5_BLOCK], bl[GP5_BLOCK], br[GP5_BLOCK];
         uint32_t t0 = REG(0xE0001004u);                        /* DWT cycle counter */
         LAT(uint32_t *lr = lat_start(t0));
+#if GP5_AUDIO_IRQ
+        LAT(irq_block(t0));
+#endif
         for (int i = 0; i < (int)GP5_BLOCK; i++) {
             int32_t m = GUITAR(i);
             uint32_t a = m < 0 ? (uint32_t)-m : (uint32_t)m;
@@ -584,6 +747,14 @@ static int audio_poll(void) {
         uint32_t dt = REG(0xE0001004u) - t0;
         ST[29] = dt;                                           /* core cycles for this block */
         int late = (REG(ADMA + 0x04) & 0xFu) != 0;
+#if GP5_AUDIO_IRQ == 1
+        late |= irq_on && (irq_acc || irq_ready != irq_taken);   /* the handler acks the next bits as they come */
+#elif GP5_AUDIO_IRQ
+        if (irq_on) {                             /* late: the next half was armed over this one; [2]: a next bit was in */
+            if (link_up && (late || irq_acc)) IRQ_ST[2]++;
+            late = irq_ready != irq_taken;
+        }
+#endif
         if (link_up && dt > ST[30]) ST[30] = dt;               /* worst block since the link is up */
         if (link_up && late) ST[31]++;                         /* next block already done: too slow */
         LAT(lat_block(lr, dt, late));
