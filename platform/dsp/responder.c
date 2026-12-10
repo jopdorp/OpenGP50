@@ -112,6 +112,7 @@ __attribute__((naked, noreturn)) void reset_handler(void) {
 /* Frames run from the 128 KB bank, CRC a nibble at a time: from flash, bit by bit, a status reply took ~60k cycles in the
  * main loop, more than a 32-sample block leaves free, so the next block started late. */
 #define RAM_CODE __attribute__((section(".code_ram"), noinline))
+static void audio_run(void);
 static RAM_CODE uint8_t crc8(const uint8_t *p, uint32_t n) {
     static const uint8_t t[16] = { 0x00, 0x07, 0x0E, 0x09, 0x1C, 0x1B, 0x12, 0x15, 0x38, 0x3F, 0x36, 0x31, 0x24, 0x23, 0x2A, 0x2D };
     uint8_t c = 0;
@@ -119,6 +120,7 @@ static RAM_CODE uint8_t crc8(const uint8_t *p, uint32_t n) {
         c ^= *p++;
         c = (uint8_t)(c << 4) ^ t[c >> 4];
         c = (uint8_t)(c << 4) ^ t[c >> 4];
+        if (!(n & 63u)) audio_run();
     }
     return c;
 }
@@ -155,7 +157,7 @@ static void uart_service(void) {
 static RAM_CODE void uart_put(uint8_t b) {          /* sent by uart_service: a register read a byte is slow */
     while (txq_tail - txq_head >= TXQ_N) uart_pump();   /* full: wait for the line, as before */
     txq[txq_tail & (TXQ_N - 1u)] = b;
-    txq_tail++;
+    if (!(++txq_tail & 15u)) audio_run();
 }
 
 static void send_frame(const uint8_t *payload, uint32_t n);
@@ -174,6 +176,7 @@ static void gp5_log(const char *fmt, ...) {         /* gp5_dsp.h: a log line as 
 }
 static RAM_CODE void send_frame(const uint8_t *payload, uint32_t n) {
     uint32_t len = n + 4u;
+    audio_run();
     uart_put(crc8(payload, n));
     uart_put((uint8_t)len);
     uart_put((uint8_t)(len >> 8));
@@ -208,6 +211,17 @@ static void log_frame(uint32_t cmd, const uint8_t *args, uint32_t nargs) {
 #endif
 #ifdef AUDIO_PASSTHROUGH
 #include "audio.h"
+/* The audio block runs from the main loop and from long command work (uart_put, crc8, gp5_yield), never inside itself:
+ * a reply or a frame being checked holds the next block back by a slice of it, not the whole of it. */
+static uint8_t audio_on, audio_in;
+static __attribute__((noinline)) void audio_run(void) {
+    if (!audio_on || audio_in) return;
+    audio_in = 1;
+    audio_poll();
+    audio_in = 0;
+}
+#else
+static void audio_run(void) {}
 #endif
 #ifdef RESIDENT_TICK_PATCH
 #include "tickpatch.h"
@@ -241,6 +255,7 @@ static uint32_t get32(const uint8_t *p) {
 __attribute__((unused)) static void gp5_reply(const uint8_t *payload, uint32_t n) { send_frame(payload, n); }
 __attribute__((unused)) static void gp5_ack(void) { send_ack(); }
 __attribute__((unused)) static uint32_t gp5_get32(const uint8_t *p) { return get32(p); }
+__attribute__((unused)) static void gp5_yield(void) { audio_run(); }
 #include "gp5_dsp.h"          /* the interface: declarations the firmware implements and may use */
 #include "firmware.h"         /* firmwares/<name>/dsp/firmware.h, chosen by build.py --firmware */
 #endif
@@ -447,19 +462,16 @@ void resp_main(void) {
 #endif
     audio_init();
 #if BOARD_CODEC_I2C
-    int codecs_ready = board_codecs_init();
-    if (!codecs_ready) REG(AIF) = 0;                 /* no codec answered: the audio interface stays off */
+    audio_on = (uint8_t)board_codecs_init();
+    if (!audio_on) REG(AIF) = 0;                     /* no codec answered: the audio interface stays off */
+#else
+    audio_on = 1;
 #endif
 #endif
     uint8_t *const buf = RX_BUF;
     for (;;) {
         ST[1]++;
-#ifdef AUDIO_PASSTHROUGH
-#if BOARD_CODEC_I2C
-        if (codecs_ready)
-#endif
-        audio_poll();
-#endif
+        audio_run();
         uart_service();
         if (REG(0xE000E010u) & 0x10000u) send_report();
         while (rx_have >= 4u) {
@@ -472,7 +484,10 @@ void resp_main(void) {
             if (rx_have < len) break;
             if (crc8(buf + 4, len - 4u) == buf[0]) { ST[6]++; handle(buf + 4, len - 4u); }
             else ST[8]++;
-            for (uint32_t k = len; k < rx_have; k++) buf[k - len] = buf[k];
+            for (uint32_t k = len; k < rx_have; k++) {     /* rx_have may grow inside a yield: read each pass */
+                buf[k - len] = buf[k];
+                if (!(k & 63u)) audio_run();
+            }
             rx_have -= len;
             break;                                   /* one frame a pass: the next block is not held up by a queue */
         }
