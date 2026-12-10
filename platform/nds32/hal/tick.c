@@ -53,7 +53,7 @@ void SystickInterrupt(void)
     {
         static uint32_t last, acc;
         static uint8_t on;
-        const uint32_t per = GP5_CTL_MHZ * 1000u;          /* cycles a millisecond */
+        const uint32_t per = gp5_ctl_mhz * 1000u;          /* cycles a millisecond */
         uint32_t c;
         if (!(__nds32__mfsr(NDS32_SR_PFM_CTL) & 1u)) { ms_count++; on = 0; return; }
         c = __nds32__mfsr(NDS32_SR_PFMC0);

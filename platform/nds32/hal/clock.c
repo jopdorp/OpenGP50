@@ -24,6 +24,8 @@
 #define OSC_HZ   24000000u
 
 #include "tick.h"
+#include "timer.h"
+#include <nds32_intrinsic.h>
 
 uint8_t gp5_efuse_read(unsigned addr)
 {
@@ -70,7 +72,6 @@ static void wait_oscillator(void)
  * the factory trim from efuse 0x14 (6 bits, bit 5 flipped), 15 steps of about 3.2 mV up, into 0x40025040 bits 0..5,
  * then bit 21. Nothing is written when the trim is too low for it (as the vendor). Stock calls it right after locking
  * the PLL at 320 MHz (stock @0x474ac, when the clock is above 288 MHz); the vendor notes 320 MHz needs 1.25 V. */
-#if GP5_CTL_MHZ > 288 || defined(GP50_LOADER_PROBE)
 static void ldo12_1250(void)
 {
     uint32_t t = (((uint32_t)gp5_efuse_read(0x14) & 0xFCu) >> 2) ^ 0x20u;
@@ -80,7 +81,6 @@ static void ldo12_1250(void)
         R32(0x40025040u) |= 1u << 21;
     }
 }
-#endif
 
 /* Lock one PLL to khz (both run in the 120..360 MHz band, range setting 0x400). */
 static void pll_lock(uint32_t base, uint32_t zero_reg, uint32_t khz)
@@ -101,15 +101,33 @@ static void pll_lock(uint32_t base, uint32_t zero_reg, uint32_t khz)
     while (!(R32(base + 0x34) & 1u)) { }            /* locked */
 }
 
-#ifdef GP50_LOADER_PROBE
-void gp5_clock_relock(uint32_t mhz)                 /* bench probe: system clock to the crystal, PLL at mhz, back */
+volatile uint32_t gp5_ctl_mhz = GP5_CTL_MHZ;
+
+/* The system clock waits on the crystal while the main PLL relocks; 320 MHz gets stock's 1.25 V core before it is
+ * selected and APB at most the 37.5 MHz the manual allows (stock's divider 5), 288 MHz gets both back as they were.
+ * The 1 ms tick is re-timed in the same step; nothing is stored. */
+int gp5_clock_set(uint32_t mhz)
 {
+    static uint32_t ldo, apb;
+    unsigned gie = __nds32__mfsr(NDS32_SR_PSW) & 1u;
+
+    if (mhz == gp5_ctl_mhz) return 1;
+    if (mhz != 288u && mhz != 320u) return 0;
+    __nds32__gie_dis();
     R32(CLK + 0x24) &= ~0x1u;
     pll_lock(PLL, 0x48, mhz * 1000u);
-    if (mhz > 288) ldo12_1250();
+    if (mhz > 288u) {
+        ldo = R32(0x40025040u), apb = R32(CLK + 0x10);
+        ldo12_1250();
+        if (apb < 4u) R32(CLK + 0x10) = 4u;
+    } else R32(0x40025040u) = ldo, R32(CLK + 0x10) = apb;
     R32(CLK + 0x24) |= 0x1u;
+    gp5_ctl_mhz = mhz;
+    gp5_timer_config(1, 1000, 0);
+    gp5_timer_start(1);
+    if (gie) __nds32__gie_en();
+    return 1;
 }
-#endif
 void gp5_clock_init(void)
 {
     R32(CLK + 0x30) |= 0xFFFFFFFFu;                 /* module clock gates: all on */

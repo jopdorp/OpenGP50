@@ -71,10 +71,8 @@ RAMFUNC uint32_t read_reg(uint32_t op, uint32_t len)
  * progress: the vendor's driver resumes for 100 us on this chip), longer while no interrupt waits, and the moment one
  * does (any enabled line, INT_PEND2 & INT_MASK2), it is suspended, interrupts are let in (the waiting handlers run,
  * from the flash), and it resumes. An interrupt now waits at most about SLICE_MIN_US + SUSPEND_US. */
-#ifndef GP5_CTL_MHZ
-#define GP5_CTL_MHZ 288u
-#endif
-#define US(n)        ((uint32_t)(n) * GP5_CTL_MHZ)          /* cycles (performance counter 0 counts them, main.c) */
+#include "clock.h"
+#define US(n)        ((uint32_t)(n) * gp5_ctl_mhz)          /* cycles (performance counter 0 counts them, main.c) */
 #define SLICE_MIN_US 100u
 #define SLICE_MAX_US 1000u                                 /* without a waiting interrupt: a window anyway */
 #define SUSPEND_US   40u                                   /* suspend -> readable: at most 30 us on this kind of flash */
@@ -239,7 +237,7 @@ uint32_t gp5_flash_pending(void) { return pending; }
 
 int gp5_flash_erase(uint32_t addr)
 {
-    int r = gp5_flash_erase_begin(addr, 0xFFFFFFFFu / GP5_CTL_MHZ);
+    int r = gp5_flash_erase_begin(addr, 0xFFFFFFFFu / gp5_ctl_mhz);
     if (r > 0) finish();
     return r < 0 ? -1 : 0;
 }

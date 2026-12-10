@@ -124,7 +124,7 @@ void probe_variant(unsigned v)
         REG32(0x40030004u) &= ~0x03u;            /* D+ pull-up off, as hal/usb.c */
         gp5_delay_ms(500);
     }
-    if (opts & PROBE_320MHZ) gp5_clock_relock(320);
+    if (opts & PROBE_320MHZ) gp5_clock_set(320);
     if (v == 1) loader_handover();               /* the 11-26 route, byte for byte */
     if (opts & PROBE_WARM) handover(opts);
     REG32(BOOT_FLAGS) |= 0x02;

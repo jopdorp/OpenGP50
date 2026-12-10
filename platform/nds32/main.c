@@ -70,7 +70,7 @@ static int api_store_changed(uint32_t id);              /* the firmware's callba
 /* Busy-loop delay. Sized for the PLL clock (100,000 a millisecond at 288 MHz); if the PLL did not lock (12 MHz RC)
  * it only runs long, never short. */
 #include "hal/clock.h"
-#define ITERS_PER_MS (100000u * GP5_CTL_MHZ / 288u)
+#define ITERS_PER_MS (100000u * gp5_ctl_mhz / 288u)
 static void delay_ms(unsigned ms)
 {
     volatile unsigned n = ms * ITERS_PER_MS;
@@ -473,7 +473,7 @@ static void host_dsp_cmd(void)
         unsigned got = dsp_link_query(0x7F04, reset ? reset_dsp : 0, reset ? 6u : 0u, rep, sizeof rep, 30);
 #endif
         loop_skip = 1;
-        v[0] = GP5_CTL_MHZ * 1000000u / GP5_SAMPLE_RATE * 64u; v[1] = gp5_link_cycles; v[2] = gp5_link_worst; v[3] = loop_worst;
+        v[0] = gp5_ctl_mhz * 1000000u / GP5_SAMPLE_RATE * 64u; v[1] = gp5_link_cycles; v[2] = gp5_link_worst; v[3] = loop_worst;
         v[4] = (uint32_t)((uintptr_t)_end - 0x20004000u); v[5] = 0x44000u - 0x20u;
         v[6] = got >= 16u; v[7] = 191900000u / GP5_SAMPLE_RATE * 64u;
         for (k = 0; k < 3; k++) v[8 + k] = got >= 16u ? (uint32_t)(rep[4 + 4 * k] | rep[5 + 4 * k] << 8 | rep[6 + 4 * k] << 16 | (uint32_t)rep[7 + 4 * k] << 24) : 0u;
@@ -873,7 +873,7 @@ static void monitor(void)
         gp5_store_tidy();                                /* 1.1: the store's spare sector erased ahead of time, */
         gp5_flash_service(FLASH_SLICE_US);               /* in the background: a slice a pass */
         {   static uint32_t wait_logged;                 /* the longest an interrupt waited for the flash: logged when it grows */
-            uint32_t w = gp5_flash_wait_worst / GP5_CTL_MHZ;
+            uint32_t w = gp5_flash_wait_worst / gp5_ctl_mhz;
             if (w > wait_logged + 20u) { wait_logged = w; gp5_log("flash: an interrupt waited at most %u us (%u windows)", (unsigned)w, (unsigned)gp5_flash_windows); }
         }
         if (!gfx && !status && (int32_t)(gp5_ms() - t_start) >= STATUS_AFTER_MS) {

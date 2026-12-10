@@ -163,6 +163,8 @@ int gp5_store_save(uint32_t id, const void *src, unsigned len);    /* 0 = saved 
 #endif
 void gp5_link_start(void (*on_block)(const int32_t *in, int32_t *out));
 extern volatile uint32_t gp5_link_blocks;
+extern volatile uint32_t gp5_link_cycles, gp5_link_irq_cycles;   /* last block: on_block's cycles, the whole handler's */
+extern volatile uint8_t gp5_usb_audio_off;                      /* 1: the handler skips USB audio's block (until power off) */
 #ifdef GP5_LINK_PIPELINED
 /* 1.2 bench (firmware.json audio.link_pipelined): 1 = on_block's words go out in the very next exchange (a block of lag,
  * on_block must finish before the DSP's next exchange starts); 0 = one exchange later, as without it (two blocks) */

@@ -19,6 +19,7 @@
 #include "hal/usb.h"
 #include "start/irq.h"
 #include "usb_audio.h"
+#include "hal/clock.h"
 #include "usb_resample.h"
 #include "dsp_ctl.h"
 #include "gp5_firmware.h"
@@ -40,7 +41,8 @@
  * seconds, and the fill ends on the target whatever the clocks' difference (host test: usb_audio_test.sh). */
 #define KP        168                            /* Q32 step per Q8 frame of error: 10 ppm a frame */
 #define KI        7025                           /* (sum of Q8 errors, one a block) * KI >> 18: 1.1 ppm per frame-second at 689 blocks/s */
-#define DUE_K     ((uint32_t)(((uint64_t)RATE * 256u << 32) / (GP5_CTL_MHZ * 1000000u)))   /* Q8 frames per cycle, Q32 */
+#define DUE_AT(mhz) ((uint32_t)(((uint64_t)RATE * 256u << 32) / ((mhz) * 1000000u)))
+#define DUE_K     (gp5_ctl_mhz == 320u ? DUE_AT(320u) : DUE_AT(288u))   /* Q8 frames per cycle, Q32 */
 #define ADJ_MAX   8590000                        /* at most 2000 ppm: real clocks are a few hundred apart (WIN allows
                                                     15,000: a frame a block) */
 
@@ -175,7 +177,7 @@ __attribute__((optimize("O2"))) static void play_block(int32_t *out, uint32_t t0
                                                     runs over 1 ms, NAM Loader): none is due yet. Unsigned, it read as
                                                     a pause, and the fill jumped by 2 ms as packets and blocks drifted
                                                     past each other (a glitch every few seconds on Windows) */
-        if (dt > GP5_CTL_MHZ * 2000u) {          /* packets stopped (the computer paused the stream): hold the steering,
+        if (dt > gp5_ctl_mhz * 2000u) {          /* packets stopped (the computer paused the stream): hold the steering,
                                                     learning nothing from the pause */
             usb_audio_p_fill = h - n;
             return;
@@ -338,7 +340,7 @@ void usb_audio_poll(void)
             if (play_on && d_pkts)
                 gp5_log("usb play: %u pkts %u frames, size %u..%u, %u empty, gap max %u us; fill %u..%u; dry +%u; %d ppm",
                         (unsigned)d_pkts, (unsigned)d_frames, (unsigned)d_min, (unsigned)d_max, (unsigned)d_empty,
-                        (unsigned)(d_gap / GP5_CTL_MHZ), (unsigned)d_fmin, (unsigned)d_fmax,
+                        (unsigned)(d_gap / gp5_ctl_mhz), (unsigned)d_fmin, (unsigned)d_fmax,
                         (unsigned)(usb_audio_p_under - d_dry0), (int)usb_audio_ppm);
             d_min = 0xFFFF; d_max = 0; d_empty = 0; d_gap = 0; d_pkts = 0; d_frames = 0; d_fmin = 0xFFFF; d_fmax = 0;
             d_dry0 = usb_audio_p_under;

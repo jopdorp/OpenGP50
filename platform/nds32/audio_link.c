@@ -10,6 +10,7 @@
 #include <nds32_intrinsic.h>
 #include "gp5_firmware.h"
 #include "hal/spis.h"
+#include "hal/clock.h"
 #include "start/irq.h"
 #include "gp5_tuner.h"
 
@@ -36,7 +37,8 @@ static int32_t tx[2][BUFW] __attribute__((aligned(32)));
 static int32_t in_copy[LINK_T];
 static unsigned cur, waiting, started, resync;   /* resync: the last frame had no sync word: arm in the gap */
 volatile uint32_t gp5_link_t_in, gp5_link_t_out;     /* cycle counter at the handler's last start / end (bt/ble.c) */
-volatile uint32_t gp5_link_cycles, gp5_link_worst;   /* the firmware's on_block: cycles last block, worst (7E 14) */
+volatile uint32_t gp5_link_cycles, gp5_link_worst, gp5_link_irq_cycles;
+volatile uint8_t gp5_usb_audio_off;   /* the firmware's on_block: cycles last block, worst (7E 14) */
 static void (*on_block)(const int32_t *in, int32_t *out);
 volatile uint32_t gp5_link_blocks, gp5_link_early, gp5_link_failed, gp5_link_lost, gp5_link_lag;
 
@@ -84,7 +86,7 @@ static uint32_t lk_prev, lk_early_seen;
 #ifdef GP5_LINK_PIPELINED
 volatile uint8_t gp5_link_now = 1;
 #endif
-#define LK_BLOCK (GP5_CTL_MHZ * 1000000u / GP5_SAMPLE_RATE * GP5_BLOCK)
+#define LK_BLOCK (gp5_ctl_mhz * 1000000u / GP5_SAMPLE_RATE * GP5_BLOCK)
 
 static void link_rearm(int32_t *send, lk_ev_t *ev)
 {
@@ -154,7 +156,7 @@ void gp5_link_irq(void)
             if (gp5_link_cycles > gp5_link_worst && gp5_link_blocks > 100u) gp5_link_worst = gp5_link_cycles;
         }
 #ifdef GP5_USB_AUDIO
-        usb_audio_link_block(in, tx[k] + 1, t0);              /* after the firmware: its recorded block is in */
+        if (!gp5_usb_audio_off) usb_audio_link_block(in, tx[k] + 1, t0);              /* after the firmware: its recorded block is in */
 #endif
     }
     LINES(tx[k], NDS32_CCTL_L1D_VA_WB);
@@ -163,6 +165,7 @@ void gp5_link_irq(void)
 #endif
     gp5_link_blocks++;
     gp5_link_t_out = __nds32__mfsr(NDS32_SR_PFMC0);
+    gp5_link_irq_cycles = gp5_link_t_out - gp5_link_t_in;
 }
 
 static void link_arm(void)                         /* (re)start the exchanges from a clean state */
