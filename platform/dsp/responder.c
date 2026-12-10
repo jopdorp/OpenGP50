@@ -87,7 +87,7 @@ void default_handler(void);
  * .data copied from flash, .bss and the GP5_LARGE buffers zeroed, GP5_CODE_RAM code copied from flash (link.ld). */
 extern uint32_t __data_start[], __data_end[], __data_load[], __bss_start[], __bss_end[], __large_start[], __large_end[];
 extern uint32_t __code_ram_start[], __code_ram_end[], __code_ram_load[];
-static void __attribute__((noreturn, used)) c_start(void) {
+static void __attribute__((noreturn, used, cold)) c_start(void) {
     uint32_t *d = __data_start;
     const uint32_t *s = __data_load;
     while (d < __data_end) *d++ = *s++;
@@ -164,7 +164,7 @@ static uint32_t rx_have;
 static uint8_t rxr[RXR_N];
 static volatile uint32_t rxr_in, rxr_out, rx_irq_on, rx_idle;
 #endif
-static void uart_service(void) {
+static BOOT void uart_service(void) {
     uart_pump();
 #if GP5_AUDIO_IRQ >= 2
     uint32_t by_irq = rx_irq_on;   /* read first: bytes the handler took before it stopped go out before the FIFO's */
@@ -435,10 +435,12 @@ static void handle(const uint8_t *p, uint32_t n) {
     case 0x7F04: {                    /* DSP load: [cmd][28][cycles last block][worst since boot][late blocks]
                                          [variables in use, bytes][GP5_LARGE in use, bytes] (1.0: the last two) */
         uint8_t r[24] = { 0x04, 0x7F, 24, 0 };
+        gp5_hold();
         uint32_t v[5] = { ST[29], ST[30], ST[31], (uint32_t)((uintptr_t)__bss_end - (uintptr_t)__data_start),
                          (uint32_t)((uintptr_t)__large_end - (uintptr_t)__large_start) };
-        for (uint32_t i = 0; i < 20; i++) r[4 + i] = (uint8_t)(v[i / 4] >> (8 * (i % 4)));
         if (n >= 8 && get32(p + 4) == 1u) { ST[30] = 0; ST[31] = 0; }   /* [1]: start the worst and late counts again */
+        gp5_release();
+        for (uint32_t i = 0; i < 20; i++) r[4 + i] = (uint8_t)(v[i / 4] >> (8 * (i % 4)));
         send_frame(r, sizeof r);
 #if BOARD_CODEC_I2C && defined(AUDIO_PASSTHROUGH) && !defined(GP5_LATE_LATCH)
         if (n >= 8 && get32(p + 4) == 2u)
@@ -595,7 +597,7 @@ void resp_main(void) {
 /* An exception nobody handles. With the audio interrupt (GP5_AUDIO_IRQ): an unexpected line is masked and the code
  * carries on; a fault while the interrupt is on masks everything and resets the DSP, whose next start stays polled
  * (audio.h IRQ_FAULT). A fault in plain polling stops here as it always has. */
-void default_handler(void) {
+__attribute__((cold)) void default_handler(void) {
     uint32_t v = REG(0xE000ED04u) & 0x1FFu;
     ST[3] = 0xDEAD0000u | v;
 #if GP5_AUDIO_IRQ

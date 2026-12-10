@@ -113,7 +113,8 @@ static RAM_CODE void lat_block(uint32_t *r, uint32_t dt, int late) {
  * +8 and gather the done bits, else clear +0x0C into +0x10). GP5_AUDIO_IRQ 1 (image 54a): the handler only acks,
  * gathers and timestamps; the main loop's poll still runs the block, one per completed set of four bits. The line is
  * masked again for good, back to plain polling, when done bits sit unacked for two blocks (IRQ_FALLBACK 1), the handler
- * runs more than 32 times in one block (2), or the boot before faulted with it on (3). */
+ * runs more than 32 times in one block (2), the boot before faulted with it on (3), or (GP5_AUDIO_IRQ 2) the main loop
+ * made no pass in 64 blocks (6). */
 #define IRQ_FALLBACK  ST[34]
 #define IRQ_FAULT     ST[35]                      /* IRQ_FAULT_TAG | exception number, kept over a DSP reset */
 #define IRQ_FAULT_TAG 0x1F0A5700u
@@ -129,7 +130,7 @@ static uint32_t IRQ_ST[10];
 #endif
 #if GP5_AUDIO_IRQ >= 2
 #define BLOCK_IN_IRQ irq_on
-#define BLOCK_UART() ((void)0)   /* uart_rx_irq takes the bytes, the main loop sends */
+#define BLOCK_UART() do { if (!irq_on) uart_service(); } while (0)   /* in the interrupt the main loop sends */
 #endif
 static volatile uint32_t irq_on, irq_acc, irq_ready, irq_n, irq_in_block, irq_t_first, irq_t_all;
 static uint32_t irq_seen_t, irq_seen_n;
@@ -143,8 +144,12 @@ static __attribute__((section(".data_fast"), noinline)) void audio_irq(void) {
     irq_n++;
     if (++irq_in_block > 32u) { REG(0xE000E184u) = 2u; IRQ_FALLBACK = 2; return; }   /* the main loop falls back */
 #if GP5_AUDIO_IRQ >= 2
+    static uint32_t main_n, main_still;           /* the main loop's passes (ST[1]): none for 64 blocks, it is starved */
     irq_t_first = irq_t_all = t;
-    if (audio_poll()) irq_in_block = 0;
+    if (!audio_poll()) return;
+    irq_in_block = 0;
+    if (ST[1] != main_n) main_n = ST[1], main_still = 0;
+    else if (++main_still > 64u) { REG(0xE000E184u) = 2u; IRQ_FALLBACK = 6; }
 #else
     uint32_t f;
     if (!REG(ADMA + 0x00)) return;
@@ -183,7 +188,7 @@ static BOOT void irq_start(void) {
     __asm volatile("cpsie i" ::: "memory");
 }
 /* the main loop's watch: back to polling when the handler asked for it, or done bits wait two blocks with no entry */
-static __attribute__((noinline)) void irq_watch(void) {
+static BOOT void irq_watch(void) {
     uint32_t now = REG(0xE0001004u);
     if (!irq_on) return;
     if (IRQ_FALLBACK) irq_fallback(IRQ_FALLBACK);
