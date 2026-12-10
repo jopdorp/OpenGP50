@@ -5,7 +5,9 @@ begin takes ~/.cache/gp50-pedal.lock with flock and hands it to a holder process
 `export GP50_SESSION=<token>`. Every hardware command (iterate.py, gp50_flash.py, gp5_link.py, hw.py) runs only with
 that token, logs its own line to hw-log.md, and a failed flash or a scan that does not find exactly one GP-50 marks
 the session failed: from then on only `recover` (one restore of the image in good-image) continues. `end` asks the
-app for its status and writes "pedal free" only if it answers; otherwise the pedal stays held."""
+app for its status and writes "pedal free" only if it answers; otherwise the pedal stays held. A restore is `recover`
+too (the image named in good-image, never one typed by hand), and no command flashes an image listed in
+images/WITHDRAWN (lines "<sha256 prefix> <name>")."""
 import fcntl, hashlib, json, os, secrets, subprocess, sys, time
 from pathlib import Path
 
@@ -102,6 +104,11 @@ def hardware(fn, image=None, flash=None):
         sys.exit(f"session {who(o)}: only gp50_session.py recover continues")
     flash = image is not None if flash is None else flash
     command = " ".join([Path(sys.argv[0]).name, *sys.argv[1:]]) + (f" (sha256 {sha(image)})" if image else "")
+    withdrawn = RIG / "images" / "WITHDRAWN"
+    if image and withdrawn.exists() and any(l.split() and sha(image).startswith(l.split()[0][:12])
+                                            for l in withdrawn.read_text().splitlines()):
+        log(f"{o['owner']}: {command}: REFUSED, a withdrawn image (images/WITHDRAWN)")
+        sys.exit(f"{image} is withdrawn (images/WITHDRAWN): not flashed")
     if len(found := scan()) != 1:
         o.update(state="failed", reason=f"found {len(found)} GP-50 on USB")
         save(o)
