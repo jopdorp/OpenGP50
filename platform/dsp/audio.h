@@ -144,11 +144,12 @@ static __attribute__((section(".data_fast"), noinline)) void audio_irq(void) {
     irq_n++;
     if (++irq_in_block > 32u) { REG(0xE000E184u) = 2u; IRQ_FALLBACK = 2; return; }   /* the main loop falls back */
 #if GP5_AUDIO_IRQ >= 2
-    static uint32_t main_n, main_still;           /* the main loop's passes (ST[1]): none for 64 blocks, it is starved */
+    static uint32_t main_n, main_still;           /* the main loop's passes (ST[1]): none for 64 blocks with the link up,
+                                                   * it is starved (before, every block waits out the wire) */
     irq_t_first = irq_t_all = t;
     if (!audio_poll()) return;
     irq_in_block = 0;
-    if (ST[1] != main_n) main_n = ST[1], main_still = 0;
+    if (!link_up || ST[1] != main_n) main_n = ST[1], main_still = 0;
     else if (++main_still > 64u) { REG(0xE000E184u) = 2u; IRQ_FALLBACK = 6; }
 #else
     uint32_t f;
