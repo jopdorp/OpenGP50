@@ -1,6 +1,7 @@
 #include "board_gp50.h"
 #include "gp5_firmware.h"
 #include "hal/adc.h"
+#include "hal/backlight.h"
 #include "hal/gpio.h"
 #include "hal/spim.h"
 #include "hal/tick.h"
@@ -20,6 +21,9 @@
                                             clears it with the unmute (0x46420 + 0x4640a); cold and Run start muted */
 #define RING_LEDS 0x3f00u                 /* active low (cold 0x3f..): R 8/11, B 9/12, G 10/13, both rings alike */
 #define JACK_RING_OUTPUT (1u << 6)        /* ADC12 reads the jack's second (Dual FS) slot */
+#define POWER_BUTTONS ((1u << 12) | (1u << 13))   /* GLOBAL + SAVE: the manual's battery on/off hold */
+#define BACKUP8(o) (*(volatile uint8_t *)(0x40024100u + (o)))
+#define BACKUP32(o) (*(volatile uint32_t *)(0x40024100u + (o)))
 
 static const uint8_t encoder_bits[] = { 4, 0, 2 };
 static const uint8_t button_bits[] = { 6, 7, 12, 13, 15 };
@@ -41,8 +45,25 @@ extern void fw_gp50_expression(unsigned value) __attribute__((weak));
 __attribute__((weak)) void fw_gp50_encoder_turn(unsigned encoder, int detents) { (void)encoder; (void)detents; }
 __attribute__((weak)) void fw_gp50_button(unsigned button, int down) { (void)button; (void)down; }
 
+/* BP10 SDK SystemPowerKeyInit(POWERKEY_MODE_PUSH_BUTTON, 200), registers as its libDriver backup.o writes them:
+ * without it the backup domain keeps POWERKEY in hard level mode, so on battery the chip runs only while it is held. */
+static void backup_write(int on) { BACKUP32(0) = on ? 0xCAu : 0u; if (on) BACKUP32(0) = 0x5Cu; }
+
+static void power_key_push_button(void)
+{
+    backup_write(1);
+    BACKUP8(0x78) &= 0x7Fu; BACKUP32(0x50) &= ~1u;           /* PowerKeyDisable */
+    BACKUP8(0x78) = (uint8_t)((BACKUP8(0x78) & ~0x12u) | 0x02u);   /* soft mode, active low */
+    BACKUP32(0x7C) = 200u / 8u;                              /* trigger time */
+    BACKUP8(0x78) |= 0x01u;                                  /* PowerKeyStateClear */
+    BACKUP8(0x04) |= 0x08u;                                  /* FastPowerDownEnable */
+    BACKUP8(0x78) |= 0x80u; BACKUP32(0x50) |= 1u;            /* PowerKeyEnable */
+    backup_write(0);
+}
+
 void board_init(void)
 {
+    power_key_push_button();
     /* A22 is the DSP's boot select: low at a DSP reset starts its resident updater. The loader drives it low for
      * an update and high before it starts the app; V1.0.5 keeps that level. */
     const uint32_t a22 = GP5_PIN(22);
@@ -159,10 +180,27 @@ void board_prepare_update(void)
     }
 }
 
+static void power_off(void)
+{
+    control_output |= MUTE_OUTPUT_BIT | RING_LEDS;
+    shift_controls(control_output);
+    gp5_backlight_duty(0);
+    backup_write(1);
+    BACKUP8(0x04) |= 0x01u;                                  /* SystemPowerDown */
+    backup_write(0);
+    gp5_delay_ms(500);
+    *(volatile uint32_t *)0x40022008u = 1;                   /* still powered (USB): restart instead */
+}
+
 void board_dispatch(void)
 {
     uint32_t now = gp5_ms();
     uint16_t pressed = (uint16_t)~gp50_control_input;
+    static uint32_t off_since;
+    static int off_armed;                                    /* the power-on press must end first */
+    if ((pressed & POWER_BUTTONS) != POWER_BUTTONS) { off_armed = 1; off_since = 0; }
+    else if (off_armed && !off_since) off_since = now | 1u;
+    else if (off_armed && (int32_t)(now - off_since) >= 2000) power_off();
     for (unsigned i = 0; i < sizeof encoder_bits; i++) {
         if (encoders[i].detents) {
             fw_gp50_encoder_turn(i, encoders[i].detents);
