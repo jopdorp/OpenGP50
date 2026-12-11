@@ -270,6 +270,8 @@ void gp50_power_poll(void)
     int voltage = gp5_adc_read(10);
     int current = gp5_adc_read(11);
     if ((unsigned)voltage > 4095u || (unsigned)current > 4095u) return;
+    status.voltage_raw = (unsigned)voltage;
+    status.current_raw = (unsigned)current;
 
     /* V1.0.5 0x14640 and 0x14950: compensate for current before applying hysteresis. */
     static const unsigned rising[] = { 3630, 3680, 3812, 3956 };
