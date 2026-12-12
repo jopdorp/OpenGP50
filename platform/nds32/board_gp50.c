@@ -24,6 +24,8 @@
 #define POWER_BUTTONS ((1u << 12) | (1u << 13))   /* GLOBAL + SAVE: the manual's battery on/off hold */
 #define POWER_HOLD_OUTPUT (1u << 5)       /* keeps the battery connected once the buttons are let go: V1.0.5 sets it
                                             after its boot logo (0x204c6) and clears it to switch off (0x27e1a) */
+#define EXTERNAL_POWER ((1u << 8) | (1u << 9))   /* USB and DC 9V present, active high: V1.0.5 0x27acc counts neither as
+                                                 its battery state; unlike the charger input they stay on with a full cell */
 #define BACKUP8(o) (*(volatile uint8_t *)(0x40024100u + (o)))
 #define BACKUP32(o) (*(volatile uint32_t *)(0x40024100u + (o)))
 
@@ -203,6 +205,10 @@ void board_dispatch(void)
     if ((pressed & POWER_BUTTONS) != POWER_BUTTONS) { off_armed = 1; off_since = 0; }
     else if (off_armed && !off_since) off_since = now | 1u;
     else if (off_armed && (int32_t)(now - off_since) >= 2000) power_off();
+    static uint32_t powered, unplugged_since;                /* the supply going away switches off, as a pedalboard's */
+    if (gp50_control_input & EXTERNAL_POWER) powered = 1, unplugged_since = 0;
+    else if (powered && !unplugged_since) unplugged_since = now | 1u;
+    else if (unplugged_since && (int32_t)(now - unplugged_since) >= 500 && now >= 5000u) power_off();
     for (unsigned i = 0; i < sizeof encoder_bits; i++) {
         if (encoders[i].detents) {
             fw_gp50_encoder_turn(i, encoders[i].detents);
