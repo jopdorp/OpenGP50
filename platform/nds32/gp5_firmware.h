@@ -77,6 +77,7 @@ typedef struct {
     int charging;                   /* 0 or 1, or -1 before the first sample */
     unsigned bluetooth;             /* radio off, searching, or a live classic/BLE link */
     unsigned voltage_raw, current_raw;   /* the last ADC10 / ADC11 samples */
+    unsigned inputs, outputs;       /* the control shift chain's last input and output words */
 } gp50_status_t;
 gp50_status_t gp50_status(void);    /* cached readings, no ADC wait */
 int gp50_expression_read_raw(unsigned *value);                  /* 1 if a physical ADC sample is available */

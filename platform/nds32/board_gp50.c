@@ -22,6 +22,8 @@
 #define RING_LEDS 0x3f00u                 /* active low (cold 0x3f..): R 8/11, B 9/12, G 10/13, both rings alike */
 #define JACK_RING_OUTPUT (1u << 6)        /* ADC12 reads the jack's second (Dual FS) slot */
 #define POWER_BUTTONS ((1u << 12) | (1u << 13))   /* GLOBAL + SAVE: the manual's battery on/off hold */
+#define POWER_HOLD_OUTPUT (1u << 5)       /* keeps the battery connected once the buttons are let go: V1.0.5 sets it
+                                            after its boot logo (0x204c6) and clears it to switch off (0x27e1a) */
 #define BACKUP8(o) (*(volatile uint8_t *)(0x40024100u + (o)))
 #define BACKUP32(o) (*(volatile uint32_t *)(0x40024100u + (o)))
 
@@ -33,7 +35,7 @@ static struct {
 } encoders[sizeof encoder_bits];
 static uint32_t quiet[sizeof button_bits];
 static uint16_t buttons;
-static uint16_t control_output = COLD_OUTPUT;
+static uint16_t control_output = COLD_OUTPUT | POWER_HOLD_OUTPUT;
 uint16_t gp50_control_input;
 static gp50_status_t status = { -1, -1, GP50_BT_OFF };
 static unsigned expression_raw, expression_filtered_q4, expression_last, expression_pending;
@@ -45,25 +47,19 @@ extern void fw_gp50_expression(unsigned value) __attribute__((weak));
 __attribute__((weak)) void fw_gp50_encoder_turn(unsigned encoder, int detents) { (void)encoder; (void)detents; }
 __attribute__((weak)) void fw_gp50_button(unsigned button, int down) { (void)button; (void)down; }
 
-/* BP10 SDK SystemPowerKeyInit(POWERKEY_MODE_PUSH_BUTTON, 200), registers as its libDriver backup.o writes them:
- * without it the backup domain keeps POWERKEY in hard level mode, so on battery the chip runs only while it is held. */
-static void backup_write(int on) { BACKUP32(0) = on ? 0xCAu : 0u; if (on) BACKUP32(0) = 0x5Cu; }
-
-static void power_key_push_button(void)
+/* Workaround for images e15e..e15h, which enabled the chip's POWERKEY (soft mode) in the backup domain, kept while
+ * USB powers it: back to the SDK's bypass (BP10 SDK PowerKeyDisable and FastPowerDownDisable, as libDriver backup.o
+ * writes them under the 0xCA, 0x5C key). V1.0.5 never writes these registers. */
+static void power_key_bypass(void)
 {
-    backup_write(1);
-    BACKUP8(0x78) &= 0x7Fu; BACKUP32(0x50) &= ~1u;           /* PowerKeyDisable */
-    BACKUP8(0x78) = (uint8_t)((BACKUP8(0x78) & ~0x12u) | 0x02u);   /* soft mode, active low */
-    BACKUP32(0x7C) = 200u / 8u;                              /* trigger time */
-    BACKUP8(0x78) |= 0x01u;                                  /* PowerKeyStateClear */
-    BACKUP8(0x04) |= 0x08u;                                  /* FastPowerDownEnable */
-    BACKUP8(0x78) |= 0x80u; BACKUP32(0x50) |= 1u;            /* PowerKeyEnable */
-    backup_write(0);
+    BACKUP32(0) = 0xCAu; BACKUP32(0) = 0x5Cu;
+    BACKUP8(0x78) &= 0x7Fu; BACKUP32(0x50) &= ~1u; BACKUP8(0x04) &= (uint8_t)~0x08u;
+    BACKUP32(0) = 0u;
 }
 
 void board_init(void)
 {
-    power_key_push_button();
+    power_key_bypass();
     /* A22 is the DSP's boot select: low at a DSP reset starts its resident updater. The loader drives it low for
      * an update and high before it starts the app; V1.0.5 keeps that level. */
     const uint32_t a22 = GP5_PIN(22);
@@ -154,6 +150,7 @@ void board_controls_init(void)
     gp5_delay_ms(50);
     control_output |= RUN_OUTPUT_BITS;
     gp50_control_input = shift_controls(control_output);
+    buttons = (uint16_t)~gp50_control_input;                 /* the power-on press is no press */
     for (unsigned i = 0; i < sizeof encoder_bits; i++)
         encoders[i].ab = (gp50_control_input >> encoder_bits[i]) & 3u;
 }
@@ -180,16 +177,21 @@ void board_prepare_update(void)
     }
 }
 
+/* On battery the pedal goes dark once the buttons are let go. Still running means USB powers it: stay dark, off
+ * the bus, until the same hold restarts it. */
 static void power_off(void)
 {
-    control_output |= MUTE_OUTPUT_BIT | RING_LEDS;
+    control_output = (uint16_t)((control_output | MUTE_OUTPUT_BIT | RING_LEDS) & ~(POWER_HOLD_OUTPUT | RUN_OUTPUT_BITS));
     shift_controls(control_output);
     gp5_backlight_duty(0);
-    backup_write(1);
-    BACKUP8(0x04) |= 0x01u;                                  /* SystemPowerDown */
-    backup_write(0);
-    gp5_delay_ms(500);
-    *(volatile uint32_t *)0x40022008u = 1;                   /* still powered (USB): restart instead */
+    *(volatile uint32_t *)0x40030004u &= ~0x03u;            /* USB D+ pull-up off, as hal/usb.c */
+    int armed = 0;
+    for (uint32_t held = 0; held < 2000u; gp5_delay_ms(10)) {
+        int both = (~shift_controls(control_output) & POWER_BUTTONS) == POWER_BUTTONS;
+        armed |= !both;
+        held = armed && both ? held + 10u : 0u;
+    }
+    *(volatile uint32_t *)0x40022008u = 1;                   /* system reset */
 }
 
 void board_dispatch(void)
@@ -227,7 +229,11 @@ void board_analog_init(void)
     gp5_adc_init();
 }
 
-gp50_status_t gp50_status(void) { return status; }
+gp50_status_t gp50_status(void)
+{
+    status.inputs = gp50_control_input, status.outputs = control_output;
+    return status;
+}
 
 void board_poll(void)
 {
