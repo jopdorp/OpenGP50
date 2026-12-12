@@ -5,6 +5,7 @@
  * then enables interrupts and the timer-1 interrupt line. The interrupt handler is in tick.c. */
 void gp5_tick_setup(void);
 uint32_t gp5_ms(void);                     /* milliseconds since gp5_tick_setup() */
+extern volatile uint32_t gp5_wdg_until;    /* the tick feeds the watchdog until this gp5_ms() (boot_guard.c) */
 
 /* A deadline, for "has this taken too long". Layout as the vendor library's (see tick.c). */
 typedef struct { uint32_t deadline, start; uint8_t expired; } gp5_timeout_t;

@@ -1,8 +1,9 @@
 """Offline tests for gp5tool.py against a simulated pedal; never opens a MIDI port."""
-import struct, unittest
+import runpy, struct, unittest
 from pathlib import Path
 
 import gp5tool
+import htfw
 from gp5tool import Problem, MODE_OPEN, MODE_STOCK, MODE_LOADER, MODE_SILENT
 from gp5_proto import build_sysex, parse_sysex, CLASS_CMD, CLASS_DATA, CHUNK
 
@@ -29,7 +30,7 @@ class FakePedal:
     # --- ports
     def names(self):
         if not self.present: return []
-        return ["GP-5 Open FW:GP-5 Open FW MIDI 1 16:0"] if self.mode == MODE_OPEN else ["GP-5:GP-5 MIDI 1 16:0"]
+        return ["OpenGP5:OpenGP5 MIDI 1 16:0"] if self.mode == MODE_OPEN else ["GP-5:GP-5 MIDI 1 16:0"]
 
     def open(self, name):
         assert name in self.names()
@@ -116,6 +117,17 @@ def tiny_dsp():
     return bytes(d)
 
 
+def tiny_gp50_programs():
+    app = bytearray(tiny_app())
+    template = ROOT / "platform" / "nds32" / "header_a4_ff.bin"
+    app[0xA4:0x108] = template.read_bytes() + bytes.fromhex("ff ff ff 00 ff ff dd 9e")
+    app[0x108:0x115] = b"GP-50 Open FW"
+    dsp = bytearray(tiny_dsp().ljust(0xB874, b"\xff"))
+    dsp[8:12] = b"V105"
+    struct.pack_into("<I", dsp, 0x404, 0x4501)
+    return app, dsp
+
+
 class PartialImages(unittest.TestCase):
     """This project's images: only the sections we build, no Valeton file needed."""
     def test_pack_then_load(self):
@@ -139,6 +151,33 @@ class PartialImages(unittest.TestCase):
         base = gp5tool.make_image({0x62: tiny_app(), 0x63: tiny_dsp()})
         out = gp5tool.combine(base, {0x62: tiny_app(0x300)})
         self.assertEqual(dict(gp5tool.inspect(out)[0])[0x62], tiny_app(0x300))
+
+
+class GP50Package(unittest.TestCase):
+    def test_gp50_container_preserves_payloads_and_refuses_foreign_dsp(self):
+        pack = runpy.run_path(str(ROOT / "platform" / "nds32" / "pack.py"))["gp50_image"]
+        app, dsp = tiny_gp50_programs()
+        image = pack(app, dsp)
+        header = htfw.parse(image)
+        self.assertEqual(header["product"], "GP-50")
+        self.assertEqual(header["size_field"], len(image))
+        self.assertEqual([(entry["type"], entry["flash"]) for entry in header["entries"]],
+                         [(0x63, 0x200000), (0x62, 0)])
+        cursor = header["payload_base"]
+        for entry, payload in zip(header["entries"], (dsp, app)):
+            self.assertEqual(entry["doff"], cursor - header["payload_base"])
+            self.assertEqual(entry["dlen"], len(payload))
+            self.assertEqual(entry["crc"], htfw.stored_crc(payload))
+            self.assertEqual(image[cursor:cursor + len(payload)], payload)
+            cursor += len(payload)
+        self.assertEqual(cursor, len(image))
+        with self.assertRaisesRegex(Problem, "expected an uncompressed GP-5"):
+            gp5tool.inspect(image)
+        with self.assertRaisesRegex(ValueError, "GP-50 V1.0.5"):
+            pack(app, tiny_dsp())
+        struct.pack_into("<I", dsp, 0x404, 0x5001)
+        with self.assertRaisesRegex(ValueError, "reset vector"):
+            pack(app, dsp)
 
 
 @NEED_STOCK
@@ -182,6 +221,23 @@ class ImageChecks(unittest.TestCase):
 
 
 class PortNames(unittest.TestCase):
+    def test_open_firmware_names(self):                 # "OpenGP5" from 1.0, "GP-5 Open FW" before
+        for n in ("OpenGP5", "OpenGP5 2", "OpenGP5:OpenGP5 MIDI 1 16:0", "GP-5 Open FW", "GP-5 Open FW 1"):
+            self.assertTrue(gp5tool.is_open_port(n), n)
+        for n in ("GP-5", "GP-5 2", "GP-5:GP-5 MIDI 1 16:0", "GP-5 Bluetooth", "OpenGP5 Bluetooth"):
+            self.assertFalse(gp5tool.is_open_port(n), n)
+
+    def test_gp50_is_not_a_gp5(self):                   # jopdorp, OpenGP5 #9: Valeton's GP-50 is named "GP-50"
+        for n in ("GP-50", "GP-50 2", "GP-50:GP-50 MIDI 1 20:0", "MIDIIN2 (GP-50)", "GP-50 Bluetooth"):
+            self.assertFalse(gp5tool.is_open_port(n) or gp5tool.is_pedal_port(n), n)
+        for n in ("GP-5", "GP-5 2", "GP-5:GP-5 MIDI 1 16:0", "OpenGP5", "GP-5 Open FW 1"):
+            self.assertTrue(gp5tool.is_pedal_port(n), n)
+
+        class Ports:
+            def names(self): return ["GP-50", "GP-50 2"]
+            def open(self, n): raise AssertionError("opened " + n)
+        self.assertEqual(gp5tool.find(Ports()), (None, None))
+
     def test_input_and_output_are_paired_on_every_system(self):
         class Mido:                                    # names as seen on macOS, Linux and Windows, 2026-11-10
             def __init__(self, outs, ins): self.o, self.i = outs, ins
@@ -196,10 +252,13 @@ class PortNames(unittest.TestCase):
             (["Microsoft GS Wavetable Synth 0", "Focusrite USB MIDI 1", "GP-5 Open FW 2"], ["Focusrite USB MIDI 0", "GP-5 Open FW 1"],
              "GP-5 Open FW 2", "GP-5 Open FW 1"),
             (["Microsoft GS Wavetable Synth 0", "GP-5 2"], ["GP-5 1"], "GP-5 2", "GP-5 1"),
+            (["Midi Through:Midi Through Port-0 14:0", "OpenGP5:OpenGP5 MIDI 1 16:0"],) * 2 + ("OpenGP5:OpenGP5 MIDI 1 16:0",) * 2,
+            (["OpenGP5"], ["OpenGP5"], "OpenGP5", "OpenGP5"),
+            (["Microsoft GS Wavetable Synth 0", "OpenGP5 2"], ["Focusrite USB MIDI 0", "OpenGP5 1"], "OpenGP5 2", "OpenGP5 1"),
         ]
         for outs, ins, want_out, want_in in cases:
             ports = gp5tool.MidiPorts.__new__(gp5tool.MidiPorts); ports.mido = Mido(outs, ins)
-            mine = [n for n in ports.names() if "GP-5" in n]
+            mine = [n for n in ports.names() if "GP-5" in n or gp5tool.is_open_port(n)]
             self.assertEqual(mine, [want_out])
             link = ports.open(want_out)
             self.assertEqual((link.out, link.inp), (("out", want_out), ("in", want_in)))
@@ -453,7 +512,7 @@ class MidiAbortRetry(unittest.TestCase):
         self.assertNotEqual(rc, 134)                          # the third attempt ran (pedal or not, mido or not)
 
     def test_it_gives_up_after_three(self):
-        rc, err = self.run_tool("gp5_link.py", ["info"], GP5_TEST_MIDI_ABORT="9")
+        rc, err = self.run_tool("gp5tool.py", ["status"], GP5_TEST_MIDI_ABORT="9")
         self.assertEqual(rc, 134)
         self.assertIn("3 times; nothing was sent", err)
 
@@ -462,6 +521,15 @@ class MidiAbortRetry(unittest.TestCase):
         self.assertEqual(rc, 134)
         self.assertNotIn("Trying again", err)
         self.assertIn("already talked to the pedal", err)
+
+
+class LinkCommands(unittest.TestCase):
+    def test_every_gp5_link_command_has_its_branch(self):   # an edit once dropped `presets` (2026-11-25)
+        import re
+        src = (Path(__file__).parent / "gp5_link.py").read_text()
+        cmds = re.findall(r'"([\w-]+)"', re.search(r'if a\[0\] not in \(([^)]*)\)', src).group(1))
+        for c in cmds:
+            if c != "raw": self.assertRegex(src, r'a\[0\] == "%s"' % c, c)
 
 
 if __name__ == "__main__":

@@ -180,3 +180,4 @@ static const struct { uint16_t count, colour; } boot_logo[1053] = {
     {4, 0x94B2}, {1, 0x7BEF}, {4122, 0x2104}
 };
 #define BOOT_LOGO_RUNS 1053u
+#define BOOT_LOGO_H 80u

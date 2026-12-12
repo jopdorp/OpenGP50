@@ -9,6 +9,7 @@ void gp5_chip_init(void);         /* analogue / pad set-up and the factory clock
 void gp5_clock_init(void);        /* 24 MHz crystal, PLL GP5_CTL_MHZ system clock, APLL 240 MHz for USB + UART */
 void gp5_chip_mem_init(void);     /* memory set-up register (start-up, before .data / .bss) */
 void gp5_chip_reset_mask(void);   /* before the hand-over to the factory loader */
+void gp5_clock_relock(uint32_t mhz);   /* GP50_LOADER_PROBE only */
 uint8_t gp5_efuse_read(unsigned addr);
 
 #endif

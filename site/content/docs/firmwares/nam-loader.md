@@ -10,31 +10,45 @@ It uses their A2-Lite model; older A1 captures do not work.
 
 Version **1.3 or later** holds **30 captures** and **12 cabinet impulse responses (cab IRs)**.
 An IR adds a speaker cabinet's sound. Each capture keeps its own IR choice, noise gate and 3-band EQ.
-You can choose any stored IR, or none.
+You can choose any stored IR, or none. Version **1.5** adds **8 presets** and a **tuner**.
 
 [Source and releases on GitHub](https://github.com/OpenGP5/NAM-Loader)
 
 ## Controls
 
-The screen has two main pages. **NAM** shows the playing capture; **CAB** shows its IR.
-Two dots in the header mark the current page.
+The screen has three pages. **NAM** shows the playing capture, **CAB** its IR and **PRESET** the loaded preset.
+Three dots in the header mark the current page.
 
 | Control | Action |
 |---|---|
-| **Turn PARA** | Switch NAM / CAB pages; in a list, move the highlight |
-| **Press PARA** | Open the capture list on NAM or the IR list on CAB; press again to load the highlighted item |
-| **Hold PARA for 0.6 s** | Open or close TONE to edit the playing capture's gate and EQ |
-| **Press the foot switch** | Toggle bypass |
+| **Turn PARA** | Switch NAM / CAB / PRESET pages; in a list, move the highlight |
+| **Press PARA** | Open the capture list on NAM, the IR list on CAB or the 8 presets on PRESET; press again to load the highlighted item |
+| **Hold PARA for 0.6 s** | Open or close TONE to edit the playing capture's levels, gate and EQ; in the preset list, save into the highlighted preset |
+| **Tap the foot switch** | Load the next saved preset |
+| **Hold the foot switch for 0.5 s** | Bypass, with the tuner on the screen; press the foot switch or PARA to end it |
 | **Turn the volume knob** | Set the output level |
 
 The playing capture keeps sounding while you browse. The list closes after five seconds with no knob movement.
 The screen shows the capture or IR name, slot number, input level and output volume.
 Long names scroll. The pedal recalls the last capture at power-on.
 
-### Set the gate and EQ
+### Presets
+
+A preset holds a capture, its IR or none, and its own gate, EQ and levels. One capture can appear in several presets
+with different IRs or settings. Save a preset on the pedal: open the PRESET list, turn to a slot and hold PARA. You
+can also save and rename presets on [Launchpad's Tones page](../../launchpad/tones/). `P3*` in the header means the
+sound has changed since P3 was loaded.
+
+### Tuner and bypass
+
+Hold the foot switch for half a second to bypass. The screen shows the tuner: the note, how many cents off, and a
+meter; the LEDs turn green within 3 cents. By default you hear your guitar dry; set **While bypassed** to **Muted** on
+Launchpad's Tones page (Presets) to tune silently.
+
+### Set the levels, gate and EQ
 
 1. Hold PARA for 0.6 seconds to open **TONE**.
-2. Turn PARA to select **GATE**, **BASS**, **MID** or **TREBLE**.
+2. Turn PARA to select **INPUT**, **GATE**, **BASS**, **MID**, **TREBLE** or **OUTPUT**.
 3. Press PARA, then turn it to change the value. Press again to select another row.
 4. Hold PARA to leave TONE, or wait ten seconds without using the control.
 
@@ -88,6 +102,8 @@ To use those options, send the source `.nam` file again. Then check its gate, EQ
 
 | Version | Changes |
 |---|---|
+| 1.5.0 | On OpenGP5 1.1: 8 presets; tap the foot switch for the next one, hold it to bypass with the tuner shown |
+| 1.4.0 | USB audio; an input and an output level for each capture; IRs as loud as captures without one |
 | 1.3.1 | Launchpad can select the playing capture with **Play on the pedal** |
 | 1.3.0 | 30 captures, a separate bank of 12 IRs, and NAM / CAB pages |
 | 1.2.0 | Noise gate and 3-band EQ per capture |

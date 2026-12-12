@@ -70,7 +70,7 @@ static void wait_oscillator(void)
  * the factory trim from efuse 0x14 (6 bits, bit 5 flipped), 15 steps of about 3.2 mV up, into 0x40025040 bits 0..5,
  * then bit 21. Nothing is written when the trim is too low for it (as the vendor). Stock calls it right after locking
  * the PLL at 320 MHz (stock @0x474ac, when the clock is above 288 MHz); the vendor notes 320 MHz needs 1.25 V. */
-#if GP5_CTL_MHZ > 288
+#if GP5_CTL_MHZ > 288 || defined(GP50_LOADER_PROBE)
 static void ldo12_1250(void)
 {
     uint32_t t = (((uint32_t)gp5_efuse_read(0x14) & 0xFCu) >> 2) ^ 0x20u;
@@ -101,6 +101,15 @@ static void pll_lock(uint32_t base, uint32_t zero_reg, uint32_t khz)
     while (!(R32(base + 0x34) & 1u)) { }            /* locked */
 }
 
+#ifdef GP50_LOADER_PROBE
+void gp5_clock_relock(uint32_t mhz)                 /* bench probe: system clock to the crystal, PLL at mhz, back */
+{
+    R32(CLK + 0x24) &= ~0x1u;
+    pll_lock(PLL, 0x48, mhz * 1000u);
+    if (mhz > 288) ldo12_1250();
+    R32(CLK + 0x24) |= 0x1u;
+}
+#endif
 void gp5_clock_init(void)
 {
     R32(CLK + 0x30) |= 0xFFFFFFFFu;                 /* module clock gates: all on */

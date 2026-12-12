@@ -1,7 +1,7 @@
 # The simulator
 
-`tools/simulate.py` runs both halves of a build on your computer. It has no live window.
-It reads a control script and saves screen images and sound files. It covers:
+`tools/simulate.py` runs both halves of a build on your computer. The scripted
+mode reads a control script and saves screen images and sound files. It covers:
 
 - both chips' code;
 - the audio link between them;
@@ -19,6 +19,27 @@ python3 tools/simulate.py tremolo --script controls.txt --in guitar.wav --out ou
 
 Without `--in` it plays a plucked test tone for 4 s. Screens go to `build/sim/<id>/` (`end.png` is the screen at the
 end) and the sound to `build/sim/<id>.wav`.
+
+## Live GP-50 window
+
+On Linux, install the SDL2 (2.0.18 or later), JACK and libsamplerate development
+libraries and `pkg-config`. Run the simulator under PipeWire's JACK client
+wrapper, or omit `pw-jack` when running a JACK server directly.
+
+```sh
+pw-jack python3 tools/simulate.py tremolo --gp50 --live
+```
+
+Scroll or drag on the encoders, or click their `−` and `+` sides. The buttons
+send press and release events to the simulated firmware. In Helvum, qpwgraph,
+or a JACK patchbay, connect your source to `OpenGP5 GP-50:in` and connect
+`out_l` and `out_r` to your monitor or recorder. The app leaves the ports
+unconnected at startup. It processes audio at the firmware's sample rate and
+resamples when the audio graph uses a different rate.
+
+Add `--demo guitar.wav` with a 16-bit or 24-bit PCM WAV. Click **Play Sample**
+or press **Space** to send the first channel through the firmware. Press again
+to stop. The simulator returns to the JACK input when playback ends.
 
 ## A script
 
@@ -46,12 +67,14 @@ One line per action, the time in seconds first:
 | `para click`, `para hold` | push PARA and let go after 0.1 s / 0.8 s (`para down` / `para up`: one edge) |
 | `para turn N` | turn PARA N clicks (negative: back) |
 | `knob N` | the volume knob, 0..255 |
+| `expression N` | normalized GP-50 expression position, 0..255 (requires `--gp50`) |
 | `set NAME VALUE` | a parameter, as Launchpad sets it: by the name shown (`Loop_level` for "Loop level") or the code's (`LOOPLV`); a choice by its name |
 | `preset load N`, `preset save N` | presets, numbered from 1 as on the pedal |
 | `shot NAME` | the screen now, as `NAME.png` |
 | `storage changed` | as when a computer changed the firmware's files |
 
 While it runs, it prints the log (`gp5_log` on either processor, the DSP's lines marked `dsp:`) and every LED change.
+Scripted expression positions are already normalized. Setting an ADC range validates the bounds, and raw ADC samples are unavailable.
 At the end, the tool reports the largest screen update from one `fw_draw` call.
 On the pedal, that transfer takes time in a main-loop pass. Draw a strip at a time to leave room for other work.
 OpenGP5 examples send up to about 8 KB of the 25.6 KB screen in a pass. The tool reports the first full draw as a separate value.

@@ -94,7 +94,10 @@ position and type aren't documented yet.
 
 ## Caveats
 
-- The read-fault model comes from one pedal. If other pedals lose other bits, the patch may not be enough.
+- The read-fault model comes from one pedal. If other pedals lose other bits, the patch may not be enough. A second
+  pedal (garyservin, OpenGP5 #6) shows the same bit: there, during the stall, even the debugger's reads of the
+  resident's flash come back with bit 7 of byte 0 cleared. `j7_nudge.py save` reads the vector table while the pedal
+  runs normally, and `check` and `nudge` accept the stalled read only if it differs from that copy in this bit alone.
 - Two UART interrupt vectors and one more literal in the resident also have bit 7 set in byte 0; the patch can't fix
   them by clearing bits. They matter only if the control processor sends data during the ~12-tick window after the
   flash reset. It doesn't seem to, but that isn't measured.

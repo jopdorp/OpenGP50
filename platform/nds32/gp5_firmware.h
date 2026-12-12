@@ -11,10 +11,10 @@
 #define GP5_FIRMWARE_H
 #include <stdint.h>
 
-#define GP5_VERSION_MAJOR 0           /* the platform's version (shown at start-up, told to the computer by 7E 0D) */
-#define GP5_VERSION_MINOR 8
+#define GP5_VERSION_MAJOR 1           /* the platform's version (shown at start-up, told to the computer by 7E 0D) */
+#define GP5_VERSION_MINOR 1
 #define GP5_VERSION_PATCH 0
-#define GP5_VERSION_TEXT "0.8.0"
+#define GP5_VERSION_TEXT "1.1.0"
 
 /* Something the platform will retire (in a later major version only): using it warns when you build, with what to use
  * instead. 1.x keeps it working; a deprecation warns for at least one whole minor release before 2.0 removes it. */
@@ -22,8 +22,7 @@
 #define GP5_DEPRECATED(instead) __attribute__((deprecated(instead)))
 #endif
 
-#define GP5_SCREEN_W 160
-#define GP5_SCREEN_H 80
+#include "../board/board.h"                /* GP5_SCREEN_W, GP5_SCREEN_H */
 
 /* ---- implemented by the firmware ---- */
 /* Every callback is optional: the platform has an empty default for each. All run in the main loop, so none of them may wait. */
@@ -33,11 +32,24 @@ int fw_draw(int force);                   /* draw (part of) the screen; return n
 void fw_tick(void);                       /* every 10 ms: the clock for timing things (gp5_ms(), gp5_knob()) */
 void fw_foot_down(void);                  /* the foot switch pressed / let go (debounced by the platform, 30 ms) */
 void fw_foot_up(void);
+/* MIDI from the computer (USB) or over Bluetooth (firmware.json "bluetooth": true), 1.0: one message at a time, its
+ * status byte first, from the main loop. A note, controller, program change, pressure or pitch bend (n = 2 or 3), or a
+ * real-time byte (n = 1): clock 0xF8 (24 a beat), start 0xFA, continue 0xFB, stop 0xFC, active sensing 0xFE, reset
+ * 0xFF. Optional. SysEx is the platform's (its command protocol). */
+void fw_midi(const uint8_t *msg, unsigned n);
 void fw_para_down(void);                  /* the PARA knob pushed / let go */
 void fw_para_up(void);
 void fw_para_click(void);                 /* ... a push let go before 0.6 s (called just before fw_para_up) */
 void fw_para_hold(void);                  /* ... held for 0.6 s (called once while it is still held; no click follows) */
-void fw_para_turn(int detents);           /* PARA turned, +/- clicks */
+void fw_para_turn(int detents);           /* PARA turned, +/- clicks; turned while pushed: no click or hold follows */
+#ifdef GP50_BOARD
+enum { GP50_ENCODER_LEFT, GP50_ENCODER_MIDDLE, GP50_ENCODER_RIGHT };
+enum { GP50_BUTTON_DRUM, GP50_BUTTON_EXIT, GP50_BUTTON_GLOBAL, GP50_BUTTON_SAVE, GP50_BUTTON_FS2 };
+void fw_gp50_encoder_turn(unsigned encoder, int detents);
+void fw_gp50_button(unsigned button, int down);
+void fw_gp50_expression(unsigned value);  /* EXP/FS jack in expression mode, 0..255 */
+void fw_gp50_jack_ring(unsigned raw);     /* the jack's ring, 0..4095, every other poll while gp50_jack_dual is on */
+#endif
 void fw_storage_changed(void);            /* the computer changed this firmware's files or store records: read them again */
 /* A firmware without params.h sends settings to the DSP through fw_take / fw_setting_count / fw_dsp_ready and gives
  * the computer live access through fw_param_get / fw_param_set (below; all optional). With params.h the platform does
@@ -45,11 +57,34 @@ void fw_storage_changed(void);            /* the computer changed this firmware'
  * live ids (Dreamcatcher's preset commands, for one). */
 void fw_dsp_ready(void);
 int fw_take(uint32_t *id, uint32_t *value);
+/* (1.1) A frame for the DSP's fw_command, sent as soon as the link is free, one a main-loop pass, without the
+ * settings' 20 ms pacing: payload [cmd u16 0x7F10..][len u16][fields], at most 400 bytes; return its length, 0 for
+ * none. Its outcome comes to fw_frame_reply: ok 1 with the DSP's reply (gp5_reply) or n = 0 for a plain
+ * acknowledgement, ok 0 when it went unanswered (send it again). The DSP reads its serial line between audio blocks
+ * and holds ~16 bytes meanwhile: a longer frame that arrives while fw_process() runs a long block is lost. */
+unsigned fw_take_frame(uint8_t *payload, unsigned max);
+void fw_frame_reply(int ok, const uint8_t *reply, unsigned n);
 unsigned fw_setting_count(void);
 int fw_param_get(uint32_t id, uint32_t *value);
 int fw_param_set(uint32_t id, uint32_t value);
 
 /* ---- provided by the platform (1.0) ---- */
+#ifdef GP50_BOARD
+#define GP50_HAS_STATUS 1
+enum { GP50_BT_OFF, GP50_BT_UNPAIRED, GP50_BT_PAIRED };
+typedef struct {
+    int battery;                    /* 0–4 bars, or -1 before the first sample */
+    int charging;                   /* 0 or 1, or -1 before the first sample */
+    unsigned bluetooth;             /* radio off, searching, or a live classic/BLE link */
+    unsigned voltage_raw, current_raw;   /* the last ADC10 / ADC11 samples */
+    unsigned inputs, outputs;       /* the control shift chain's last input and output words */
+} gp50_status_t;
+gp50_status_t gp50_status(void);    /* cached readings, no ADC wait */
+int gp50_expression_read_raw(unsigned *value);                  /* 1 if a physical ADC sample is available */
+int gp50_expression_set_range(unsigned heel, unsigned toe);    /* effective ADC bounds, in RAM only */
+void gp50_jack_dual(int on);                                    /* 1: also read the ring, as stock's Dual FS mode */
+void gp50_ring_led(unsigned ring, unsigned rgb);               /* footswitch A / B ring: R 1, G 2, B 4; 0xFF: gp5_led's */
+#endif
 unsigned gp5_knob(void);                  /* the volume knob, 0..255 (filtered) */
 void gp5_level_own(int own);              /* 1: the firmware sets the output level (gp5_level_set); 0 (the default):
                                              the volume knob is the output level */
@@ -81,7 +116,7 @@ uint32_t gp5_ms(void);                    /* milliseconds since start */
 #endif
 /* Send w x h pixels (RGB565, big-endian bytes as the panel wants them) to the screen at x, y. */
 void gp5_blit(unsigned x, unsigned y, unsigned w, unsigned h, const uint16_t *px);
-/* One of five 13-character text lines in the built-in 5x7 pixel font, white on black. For smooth text in any font
+/* A 13-character text line in the built-in 5x7 pixel font, white on black. For smooth text in any font
  * and size, anywhere on the screen: gp5_font.h (gp5_text_at, gp5_draw_text) and docs/platform/fonts.md. */
 void gp5_text(unsigned line, const char *s);
 
@@ -125,7 +160,44 @@ int gp5_store_save(uint32_t id, const void *src, unsigned len);    /* 0 = saved 
 #ifndef GP5_CTL_MHZ
 #define GP5_CTL_MHZ 288u
 #endif
-#define GP5_BLOCK 64u                     /* samples in one audio block (as on the DSP) */
+#ifndef GP5_BLOCK
+#define GP5_BLOCK 64u                     /* samples in one audio block (as on the DSP; firmware.json audio.block) */
+#endif
 void gp5_link_start(void (*on_block)(const int32_t *in, int32_t *out));
 extern volatile uint32_t gp5_link_blocks;
+#ifdef GP5_LINK_PIPELINED
+/* 1.2 bench (firmware.json audio.link_pipelined): 1 = on_block's words go out in the very next exchange (a block of lag,
+ * on_block must finish before the DSP's next exchange starts); 0 = one exchange later, as without it (two blocks) */
+extern volatile uint8_t gp5_link_now;
+#endif
+/* USB audio (OpenGP5 1.0): the pedal is a 2-in / 2-out USB audio device unless firmware.json says "usb_audio": false.
+ * The computer's playback is mixed into the outputs on the DSP; it records the firmware's finished output. With
+ * "usb_audio": {"record_from": "control"} (a firmware that finishes its sound here) the firmware hands that output over
+ * from its on_block(), once a block: 64 samples each side, full scale +-2^31 (a block it doesn't hand over is
+ * recorded as silence). The platform's 64 link words follow the
+ * firmware's own (GP5_LINK_WORDS): a firmware has at most 200 words in a direction it shares with USB audio. */
+#ifdef GP5_USB_RECORD_CONTROL
+void gp5_usb_audio_record(const int32_t *left, const int32_t *right);
+#endif
+/* The tuner (OpenGP5 1.1): the platform's own, for every firmware to open from a control of its choosing (a foot switch
+ * hold, a menu item, a MIDI message...). While it is shown the sound is muted (or the dry guitar: gp5_tuner_sound), the screen and the LEDs are the tuner's
+ * (fw_draw is not called) and so are the controls: a press of the foot switch or PARA closes it (the firmware isn't told
+ * of that press; the release of the press that opened it still comes). Then the firmware's screen is drawn afresh
+ * (fw_draw(1)) and its sound fades back in. fw_tick, fw_midi and the audio link's timing go on; the firmware's
+ * on_block() and the DSP's fw_process() pause. Needs the audio link's 32 words or more, which every firmware with USB
+ * audio (the default) has: gp5_tuner_show() returns 0 without them. */
+int gp5_tuner_show(void);                 /* 1 = shown */
+void gp5_tuner_hide(void);
+int gp5_tuner_shown(void);
+/* What is heard while the tuner is shown: 0 nothing (the default), 1 the guitar, dry, as in a bypass (1.1). It may change
+ * while the tuner is shown; the sound crossfades between the firmware's and the dry guitar. */
+void gp5_tuner_sound(int dry);
+#ifdef GP5_USB_AUDIO
+/* The pedal's own sound at its outputs while the computer plays into the pedal: on (1, the default) or off (0), so a DAW
+ * that monitors the pedal isn't heard twice. Recording is unchanged; with nothing playing, the pedal is always heard.
+ * The computer sets it too (7E 19); it isn't kept over a restart unless the firmware stores it. */
+void gp5_usb_audio_set_direct(int on);
+int gp5_usb_audio_direct(void);
+void gp5_usb_audio_set_play_level(float gain);   /* the computer's playback at the outputs, 0..1 (1, the default) */
+#endif
 #endif

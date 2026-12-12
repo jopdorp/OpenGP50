@@ -19,6 +19,7 @@ static unsigned blits; static unsigned last_y;
 void gp5_blit(unsigned x, unsigned y, unsigned w, unsigned h, const uint16_t *px) { (void)x; (void)w; (void)h; (void)px; blits++; last_y = y; }
 void fw_param_changed(unsigned id) { (void)id; }
 int fw_param_text(unsigned id, int32_t v, char *t) { if (id != 7) return 0; sprintf(t, "%d.%02d Hz", (int)v / 100, (int)v % 100); return 1; }
+int fw_save_ok(void) { return 1; }                  /* (1.1: the platform's weak default is left out here) */
 #include "gp5_params.c"
 #include "gp5_ui.c"
 #include "../fonts/sans_16.h"

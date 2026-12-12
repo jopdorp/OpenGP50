@@ -6,7 +6,13 @@
  * appends to the sector of the newest record; when it is full, the other sector is erased, the newest record of
  * every OTHER firmware id is copied to its start (so one firmware's saves never wipe another's settings), and the
  * new record follows. A power cut while appending leaves the previous record valid; one during the switch can
- * lose only records that lived in the sector being erased. A sector is erased only every few dozen saves. */
+ * lose only records that lived in the sector being erased. A sector is erased only every few dozen saves.
+ *
+ * Since 1.1 that erase normally happens ahead of time, in the background: once a switch has left the old sector with
+ * nothing that isn't also in the new one (newer), gp5_store_tidy() starts erasing it and the main loop finishes the
+ * erase a slice at a time (hal/flash.c), so a save never waits for one and the main loop never stops for one.
+ * Everything here reads the store, and a sector being erased reads as undefined: each entry point finishes a pending
+ * erase first. A power cut during the background erase loses nothing (the old sector held only older copies). */
 #include <stdint.h>
 #include "gp5_firmware.h"
 #include "hal/flash.h"
@@ -20,7 +26,14 @@
 #endif
 
 static uint32_t buf[(HDR + GP5_STORE_MAX) / 4];     /* the record being written: programming reads RAM words */
-static uint32_t keep[GP5_FLASH_SECTOR / 4];          /* other firmwares' newest records, copied across a sector switch */
+/* in the low RAM (app.ld .lowram: 0x20000000..0x20003000, the vendor SDK's flash-driver area, unused by this platform;
+ * not cleared at start-up): platform buffers there leave the firmware's RAM alone */
+#if defined(__nds32__)
+#define LOWRAM __attribute__((section(".lowram")))
+#else
+#define LOWRAM                                 /* the computer (tests, simulator): ordinary memory */
+#endif
+static LOWRAM uint32_t keep[GP5_FLASH_SECTOR / 4];          /* other firmwares' newest records, copied across a sector switch */
 #define KEEP_IDS 16
 
 static uint16_t crc16_at(unsigned off, const uint8_t *ram, unsigned n)   /* of the store at off, or of ram */
@@ -35,6 +48,9 @@ static uint16_t crc16_at(unsigned off, const uint8_t *ram, unsigned n)   /* of t
 }
 
 static unsigned rec_size(unsigned len) { return HDR + ((len + 3u) & ~3u); }
+
+static int tidy_due = 1;                            /* after a sector switch (and at start-up): see gp5_store_tidy */
+static void settle(void) { while (gp5_flash_service(100000u) > 0) {} }   /* finish a background erase first */
 
 static int erased(uint32_t off, unsigned n)
 {
@@ -72,6 +88,7 @@ unsigned gp5_store_load(uint32_t id, void *dst, unsigned max)
     rec_t r = { 0, 0, 0, 0 };
     uint32_t top = 0xFFFFFFFFu;
     unsigned end, i, n;
+    settle();
     scan(0, id, 0, &r, &top, &end);
     scan(1, id, 0, &r, &top, &end);
     if (!r.found) return 0;
@@ -99,6 +116,7 @@ int gp5_store_save(uint32_t id, const void *src, unsigned len)
     uint32_t top = 0xFFFFFFFFu, seq;
     unsigned end[2], s, size = rec_size(len);
     if (len > GP5_STORE_MAX) return -1;
+    settle();
     scan(0, 0, 1, &newest, &top, &end[0]);
     scan(1, 0, 1, &newest, &top, &end[1]);
     seq = newest.found ? top + 1u : 1u;
@@ -144,10 +162,57 @@ int gp5_store_save(uint32_t id, const void *src, unsigned len)
         }
         s = newest.found ? !s : 0;
         if (!erased(SECT(s), GP5_FLASH_SECTOR) && gp5_flash_erase(GP5_FLASH_STORE + SECT(s))) return -1;
+        tidy_due = 1;
         for (k = 0, a = SECT(s); k < n; k++) {
             if (put(a, seq++, ids[k], (const uint8_t *)keep + at[k], ln[k])) return -1;
             a += rec_size(ln[k]);
         }
         return put(a, seq, id, (const uint8_t *)src, len);
     }
+}
+
+/* The main loop calls this every pass (1.1). After a sector switch (or at start-up), once the sector not in use holds
+ * no record that the one in use lacks a newer copy of, its erase starts in the background (gp5_flash_service finishes
+ * it), so the next switch finds it blank. Cheap when there is nothing to do. */
+#define TIDY_IDS 32
+void gp5_store_tidy(void)
+{
+    rec_t newest = { 0, 0, 0, 0 };
+    uint32_t top = 0xFFFFFFFFu, ids[TIDY_IDS], sq[TIDY_IDS];
+    unsigned end, s, o, off, n = 0, k;
+    if (!tidy_due || gp5_flash_pending()) return;
+    tidy_due = 0;
+    scan(0, 0, 1, &newest, &top, &end);
+    scan(1, 0, 1, &newest, &top, &end);
+    if (!newest.found) return;
+    s = newest.addr >= SECT(1); o = !s;
+    if (erased(SECT(o), GP5_FLASH_SECTOR)) return;
+    for (off = 0; off + HDR <= GP5_FLASH_SECTOR; ) {            /* the newest copy of each id in the sector in use */
+        uint32_t r = SECT(s) + off, m = STORE_WORD(r), rid, rseq;
+        unsigned rl;
+        if (m == 0xFFFFFFFFu) break;
+        rl = STORE_WORD(r + 12) & 0xFFFFu;
+        if (m != MAGIC || rl > GP5_STORE_MAX || off + rec_size(rl) > GP5_FLASH_SECTOR) break;
+        if (crc16_at(r + HDR, 0, rl) == (STORE_WORD(r + 12) >> 16)) {
+            rid = STORE_WORD(r + 8); rseq = STORE_WORD(r + 4);
+            for (k = 0; k < n && ids[k] != rid; k++) {}
+            if (k == n) { if (n == TIDY_IDS) return; ids[n] = rid; sq[n] = rseq; n++; }
+            else if (rseq > sq[k]) sq[k] = rseq;
+        }
+        off += rec_size(rl);
+    }
+    for (off = 0; off + HDR <= GP5_FLASH_SECTOR; ) {            /* every valid record of the other: older than those? */
+        uint32_t r = SECT(o) + off, m = STORE_WORD(r), rid, rseq;
+        unsigned rl;
+        if (m == 0xFFFFFFFFu) break;
+        rl = STORE_WORD(r + 12) & 0xFFFFu;
+        if (m != MAGIC || rl > GP5_STORE_MAX || off + rec_size(rl) > GP5_FLASH_SECTOR) break;
+        if (crc16_at(r + HDR, 0, rl) == (STORE_WORD(r + 12) >> 16)) {
+            rid = STORE_WORD(r + 8); rseq = STORE_WORD(r + 4);
+            for (k = 0; k < n && ids[k] != rid; k++) {}
+            if (k == n || sq[k] < rseq) return;                 /* only here, or newer here: keep the sector */
+        }
+        off += rec_size(rl);
+    }
+    gp5_flash_erase_begin(GP5_FLASH_STORE + SECT(o), 200u);
 }

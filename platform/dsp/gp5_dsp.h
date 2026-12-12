@@ -34,11 +34,19 @@
 #define GP5_DEPRECATED(instead) __attribute__((deprecated(instead)))
 #endif
 
-#define GP5_BLOCK       64u
+#ifndef GP5_BLOCK
+#define GP5_BLOCK       64u                              /* firmware.json audio.block (1.2): 16, 32, 48 or 64 */
+#endif
 #ifndef GP5_SAMPLE_RATE
 #define GP5_SAMPLE_RATE 44100u
 #endif
 #define GP5_LARGE __attribute__((section(".large")))     /* put a big buffer in the 122 KB block */
+/* (1.1) Code and buffers off the hot path, placed after everything else, so adding them doesn't move the code and
+ * buffers that run every sample: the DSP runs from flash through a small cache, and where hot code sits matters
+ * (NAM Loader's model ran 17 % slower when an effect's code was placed ahead of it). GP5_COLD for functions,
+ * GP5_LARGE_LAST for GP5_LARGE buffers that should come after the platform's own. */
+#define GP5_COLD __attribute__((section(".cold"), noinline))
+#define GP5_LARGE_LAST __attribute__((section(".large_last")))
 /* Code that runs for every sample, in RAM: GP5_FAST static void my_filter(...). The DSP runs code straight from flash
  * otherwise, which is several times slower for loops bigger than its small fetch cache (Dreamcatcher's audio loop:
  * 110 % of a block from flash, 42 % from RAM). It takes room from the 19.5 KB of variables, so only the hot parts.
@@ -47,6 +55,14 @@
 #define GP5_FAST __attribute__((section(".data_fast"), noinline))
 #else
 #define GP5_FAST
+#endif
+/* (1.1) Code in the 122 KB block instead (0x10000000, the code-RAM the stock firmware ran its audio engine from):
+ * copied there at start-up, fetched on the core's own instruction bus, so it neither waits on the flash cache nor
+ * shares a bus with the variables. Takes room from GP5_LARGE. */
+#if defined(__arm__) && !defined(GP5_HOST)
+#define GP5_CODE_RAM __attribute__((section(".code_ram"), noinline))
+#else
+#define GP5_CODE_RAM
 #endif
 #define GP5_FULL_SCALE 2147483648.0f                     /* in[] / GP5_FULL_SCALE = -1.0 .. 1.0 */
 
@@ -65,10 +81,36 @@ static void fw_param(uint32_t id, int32_t value);
 static void     gp5_reply(const uint8_t *payload, uint32_t n);   /* one link frame; payload starts with [cmd][len] */
 static void     gp5_ack(void);
 static uint32_t gp5_get32(const uint8_t *p);
+/* Long command work calls it every few hundred cycles: the next audio block runs inside it when it is due. */
+static void     gp5_yield(void);
+/* With the block in the audio interrupt (audio.irq 2), a command that changes more than one word the block reads makes
+ * the change between gp5_hold() and gp5_release(): the block waits for it, so keep it to a few hundred cycles, with no
+ * gp5_yield() or reply inside. Without the interrupt both only keep the compiler's order. */
+#if defined(__arm__) && !defined(GP5_HOST) && GP5_AUDIO_IRQ >= 2
+static void     gp5_hold(void);
+static void     gp5_release(void);
+#else
+#define gp5_hold()    __asm volatile("" ::: "memory")
+#define gp5_release() __asm volatile("" ::: "memory")
+#endif
+/* Late-block latch (firmware.json audio.late_latch): the firmware notes cycle counts at its section ends and its state for
+ * this block with GP5_MARK, and may keep 48 words of its own in GP5_LAT_EXTRA; without the latch both cost nothing. */
+enum { GP5_BLK_RIG, GP5_BLK_LOOP0, GP5_BLK_LOOP1, GP5_BLK_FW, GP5_BLK_LOOPER, GP5_BLK_LOOPMEM, GP5_BLK_N };
+#ifdef GP5_LATE_LATCH
+static uint32_t gp5_blk[GP5_BLK_N] __attribute__((unused));
+#define GP5_MARK(i, v) (gp5_blk[i] = (v))
+#define GP5_LAT_EXTRA lat.extra
+#else
+#define GP5_MARK(i, v) ((void)0)
+#endif
 /* A line for the log (1.0): printf-style as on the control processor (gp5_fmt.h), at most 100 characters; it travels
  * over the DSP link and shows up there marked "dsp: " (gp5_link.py log). It costs a few thousand cycles: not in
  * every block. On the computer (run_effect.py) it prints to the terminal. */
+#ifdef GP5_LATE_LATCH
+#define gp5_log(...) ((void)0)                      /* the latch build's flash goes to the latch */
+#else
 static void gp5_log(const char *fmt, ...) __attribute__((format(printf, 1, 2), unused));
+#endif
 
 /* Audio link to the control processor: "audio": {"link": true} in firmware.json. After every block the
  * platform exchanges GP5_LINK_WORDS 32-bit words each way with it (gp5_link_start() in gp5_firmware.h there).
@@ -90,14 +132,23 @@ static int32_t *gp5_link_out(void);
 #define GP5_CYCLES_LAST  (*(volatile uint32_t *)0x20007F74u)     /* core cycles of the last audio block */
 #define GP5_CYCLES_WORST (*(volatile uint32_t *)0x20007F78u)     /* worst block since boot */
 #define GP5_LATE_BLOCKS  (*(volatile uint32_t *)0x20007F7Cu)     /* blocks that finished after the next one was ready */
+#define GP5_LATE_ARMED   (*(volatile uint32_t *)0x20007F84u)     /* the block late blocks count from (0: not yet, audio.h) */
 #define GP5_CYCLE_COUNT() (*(volatile uint32_t *)0xE0001004u)    /* the core's cycle counter now: time code with it */
 #else                                                             /* tools/run_effect.py, on the computer */
-static __attribute__((unused)) uint32_t GP5_CYCLES_LAST, GP5_CYCLES_WORST, GP5_LATE_BLOCKS;
+static __attribute__((unused)) uint32_t GP5_CYCLES_LAST, GP5_CYCLES_WORST, GP5_LATE_BLOCKS, GP5_LATE_ARMED;
 #define GP5_CYCLE_COUNT() 0u                                       /* (no cycles counted on the computer) */
 static int32_t gp5_host_link[2][GP5_LINK_WORDS];                  /* no control processor here: words in stay 0 */
 static __attribute__((unused)) const int32_t *gp5_link_in(void) { return gp5_host_link[0]; }
 static __attribute__((unused)) int32_t *gp5_link_out(void) { return gp5_host_link[1]; }
+static __attribute__((unused)) const int32_t *gp5_link_head(uint32_t at, uint32_t tag)
+{
+    return (uint32_t)gp5_host_link[0][at] == tag ? gp5_host_link[0] : 0;
+}
 #undef GP5_LARGE
 #define GP5_LARGE
+#undef GP5_COLD
+#define GP5_COLD __attribute__((noinline))
+#undef GP5_LARGE_LAST
+#define GP5_LARGE_LAST
 #endif
 #endif

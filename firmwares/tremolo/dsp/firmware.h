@@ -47,6 +47,17 @@ static void fw_process(const int32_t *in, int32_t *out_left, int32_t *out_right)
 {
     float target = gp5_param(GP5_P_ON) ? (float)gp5_param(GP5_P_DEPTH) / 100.0f : 0.0f;
     int shape = gp5_param(GP5_P_SHAPE);
+#if defined(GP50_BOARD) && GP50_BOARD
+    if (shape == 3) {                            /* test tone: 220 Hz at -18 dBFS on every output, whatever comes in */
+        static float tone;
+        for (uint32_t i = 0; i < GP5_BLOCK; i++) {
+            out_left[i] = out_right[i] = (int32_t)(0.126f * 2147483647.0f * sinf(2.0f * GP5_PI * tone));
+            tone += 220.0f / (float)GP5_SAMPLE_RATE;
+            if (tone >= 1.0f) tone -= 1.0f;
+        }
+        return;
+    }
+#endif
     for (uint32_t i = 0; i < GP5_BLOCK; i++) {
         depth_now += 0.001f * (target - depth_now);
         float gain = 1.0f - depth_now * wave(phase, shape);

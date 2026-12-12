@@ -11,6 +11,9 @@
 #include "dsp_ctl.h"
 
 uint8_t dsp_ctl_step;
+volatile uint8_t dsp_ctl_direct_off;
+volatile uint32_t dsp_ctl_play_cut;
+volatile uint8_t dsp_ctl_tuner, dsp_ctl_tuner_acked;    /* gp5_tuner.h */
 uint32_t dsp_ctl_naks;
 
 static void put16(uint8_t *p, unsigned v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
@@ -71,5 +74,32 @@ void dsp_ctl_poll(int dsp_ready, unsigned level)
         if (send_step(0, level)) sent_level = level;               /* else tried again in 20 ms: the sound coming on
                                                                       after start-up must not be lost */
         next = gp5_ms() + 20;
+        return;
+    }
+    {
+        static uint8_t sent_direct;                                /* the DSP starts with the pedal's sound on */
+        static uint32_t sent_cut;
+        uint8_t want = dsp_ctl_direct_off;
+        uint32_t cut = dsp_ctl_play_cut;
+        if (want != sent_direct || cut != sent_cut) {
+            static uint8_t buf[0x0C];
+            uint8_t rep[8], st;
+            put16(buf, 0x7F06); put16(buf + 2, 0x0C); put32(buf + 4, want); put32(buf + 8, cut);
+            dsp_link_raw(buf, 0x0C, rep, sizeof rep, 40, &st);
+            if (st == 0x14) sent_direct = want, sent_cut = cut; else dsp_ctl_naks++;
+            next = gp5_ms() + 20;
+            return;
+        }
+    }
+    {   /* the tuner (1.1, gp5_tuner.c): 1 = the DSP stops the firmware and sends the guitar (2: and plays it dry) */
+        uint8_t want = dsp_ctl_tuner;
+        if (want != dsp_ctl_tuner_acked) {
+            static uint8_t buf[0x0C];
+            uint8_t rep[8], st;
+            put16(buf, 0x7F07); put16(buf + 2, 0x0C); put32(buf + 4, want); put32(buf + 8, 0);
+            dsp_link_raw(buf, 0x0C, rep, sizeof rep, 40, &st);
+            if (st == 0x14) dsp_ctl_tuner_acked = want; else dsp_ctl_naks++;
+            next = gp5_ms() + 20;
+        }
     }
 }
