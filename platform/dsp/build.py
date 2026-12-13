@@ -21,7 +21,7 @@ ROOT = HERE.parents[1]
 HTFW = ROOT / "tools" / "htfw.py"
 SEC = "section_00_type_0x63.bin"
 SEC_LEN = 0xC348
-GP50_SEC_LEN = 0xB874
+GP50_SEC_LEN = SEC_LEN     # the whole DSP program region; the stock GP-50 section is 0xB874
 HDR_LEN = 0x400
 VTOR = 0x4400
 CFLAGS = ["-mcpu=cortex-m4", "-mthumb", "-mfloat-abi=hard", "-mfpu=fpv4-sp-d16", "-O2", "-ffreestanding",

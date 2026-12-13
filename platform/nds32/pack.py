@@ -40,7 +40,7 @@ def gp50_image(app, dsp):
     if len(app) > GP50_APP_LIMIT:
         raise ValueError("control app overlaps the GP-50 storage journal at 0x163000")
     dsp_header = b"\xff" * 8 + b"V105\x00\x44\x00\x00" + bytes(0x400 - 16)
-    if len(dsp) != 0xB874 or dsp[:0x400] != dsp_header:
+    if len(dsp) != 0xC348 or dsp[:0x400] != dsp_header:
         raise ValueError("expected a GP-50 V1.0.5-layout raw DSP section")
     errors = gp5tool.check_dsp(dsp)
     if errors:
