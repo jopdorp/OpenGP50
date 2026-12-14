@@ -48,7 +48,7 @@ static __attribute__((unused)) uint32_t ST[64], link_lag;
 int32_t gp5_param_values[GP5_NPARAMS];
 #endif
 
-EXPORT unsigned sim_dsp_link_words(void) { return GP5_LINK_WORDS; }
+EXPORT unsigned sim_dsp_link_words(void) { return sizeof gp5_host_link[0] / sizeof gp5_host_link[0][0]; }
 EXPORT unsigned sim_dsp_sample_rate(void) { return GP5_SAMPLE_RATE; }
 EXPORT int32_t *sim_dsp_link(int which) { return gp5_host_link[which ? 1 : 0]; }   /* 0: words in, 1: words out */
 EXPORT uint32_t sim_dsp_cycles_last(void) { return GP5_CYCLES_LAST; }

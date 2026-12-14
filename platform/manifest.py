@@ -24,7 +24,7 @@ FIELDS = {"id": str, "name": str, "version": str, "author": str, "url": str, "li
 REQUIRED = ("id", "name", "version")
 AUDIO = {"sample_rate": (44100, 48000), "link_words": None, "link_early": (False, True), "link": (False, True),
          "block": (16, 24, 32, 48, 64), "link_pipelined": (False, True), "spi_clock": None, "spi_sweep": (False, True),
-         "late_latch": (False, True), "irq": (0, 1, 2)}
+         "late_latch": (False, True), "irq": (0, 1, 2), "link_overlap": (False, True)}
 CONTROL = {"mhz": (288, 320)}
 LINK_WORDS_MAX = 264                                     # the most measured to run reliably (48 kHz, 2026-11-16)
 USB_WORDS = 64                                           # USB audio's share of the link per direction (64 frames, stereo 16-bit)
@@ -96,10 +96,10 @@ def load(folder):
     if u is True:
         u = {}
     if u is not False:
-        bad = [k for k in u if k != "record_from"]
+        bad = [k for k in u if k not in ("record_from", "record_at")]
         if bad:
-            raise ManifestError(f"{p}: usb_audio.{bad[0]} is not known (known: record_from)")
-        u = {"record_from": u.get("record_from", "dsp")}
+            raise ManifestError(f"{p}: usb_audio.{bad[0]} is not known (known: record_from, record_at)")
+        u = {"record_from": u.get("record_from", "dsp"), **({"record_at": u["record_at"]} if "record_at" in u else {})}
         if u["record_from"] not in RECORD_FROM:
             raise ManifestError(f"{p}: usb_audio.record_from = {u['record_from']!r}: one of {RECORD_FROM}")
         w = a.get("link_words", 128) if a["link"] else 0
@@ -156,13 +156,15 @@ def flags(m, folder=None):
             f.append("-DGP5_LINK_EARLY")
             if a.get("link_pipelined"):              # 1.2: the answer goes out in the next exchange, one block later
                 f.append("-DGP5_LINK_PIPELINED")
+                if a.get("link_overlap"):            # the exchange starts before fw_link_early, which writes the frame's tail
+                    f.append("-DGP5_LINK_OVERLAP")
         f.append(f'-DGP5_LINK_WORDS={a.get("link_words", 128)}u')
     u = m.get("usb_audio", False)
     if u:
         w = a.get("link_words", 128) if a["link"] else 0
         play_at = min(w, USB_FW_MAX)                  # after the firmware's words; never past 200 (264 - 64)
         f += ["-DGP5_USB_AUDIO", f"-DGP5_LINK_TOTAL={max(w, play_at + block)}u", f"-DGP5_USB_PLAY_AT={play_at}u"]
-        f.append(f"-DGP5_USB_REC_AT={w}u" if u["record_from"] == "dsp" else "-DGP5_USB_RECORD_CONTROL")
+        f.append(f"-DGP5_USB_REC_AT={u.get('record_at', w)}u" if u["record_from"] == "dsp" else "-DGP5_USB_RECORD_CONTROL")
     # The tuner (1.1, gp5_tuner.c) takes the link's first 32 words while it is shown: there when the link has them
     total = (max(a.get("link_words", 128) if a["link"] else 0, min(a.get("link_words", 128) if a["link"] else 0, USB_FW_MAX) + USB_WORDS)
              if u else (a.get("link_words", 128) if a["link"] else 0))

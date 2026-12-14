@@ -423,6 +423,16 @@ __attribute__((unused)) static const int32_t *gp5_link_head(uint32_t at, uint32_
     } while (REG(0xE0001004u) - link_t0 < wait);
     return 0;
 }
+/* Overlap (firmware.json audio.link_overlap): fw_link_early writes into the frame itself and starts the exchange with
+ * gp5_link_go() when it likes, before its own work or after (the platform starts it after fw_link_early otherwise).
+ * gp5_link_tx_open: 1 while the wire, by the master's clock (2n DSP cycles a bit, SPI-1 +0x04 bits 16-19), is still
+ * `margin` bytes or more ahead of word `at`; after that a word written there may already have left. */
+static uint8_t link_went;
+static void spi1_block(void);
+__attribute__((unused)) static void gp5_link_go(void) { if (!link_went) link_went = 1, spi1_block(); }
+__attribute__((unused)) static int gp5_link_tx_open(uint32_t at, uint32_t margin) {
+    return !link_went || REG(0xE0001004u) - link_t0 < (4u + 4u * at - margin) * 16u * (REG(SPI1 + 0x04) >> 16 & 0xFu);
+}
 #else
 __attribute__((unused)) static const int32_t *gp5_link_in(void) { return (const int32_t *)LINK_IN; }
 #endif
@@ -706,9 +716,16 @@ static int audio_poll(void) {
             spi1_take();
 #endif
 #ifdef GP5_LINK_EARLY
+#ifdef GP5_LINK_OVERLAP
+            for (uint32_t i = 0; i < LINK_T; i++) REG(RAW_TX + 4u + 4u * i) = REG(LINK_OUT + 4u * i);
+            if (!tuning) fw_link_early(blk, (int32_t *)(RAW_TX + 4u));
+            gp5_link_go();
+            link_went = 0;
+#else
             if (!tuning) fw_link_early(blk, (int32_t *)LINK_OUT);
             for (uint32_t i = 0; i < LINK_T; i++) REG(RAW_TX + 4u + 4u * i) = REG(LINK_OUT + 4u * i);
             spi1_block();
+#endif
 #endif
 #endif
             LAT(lr[1] = REG(0xE0001004u) - t0);
