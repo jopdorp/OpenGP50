@@ -516,7 +516,9 @@ static void handle(const uint8_t *p, uint32_t n) {
     }
 }
 
-void resp_main(void) {
+/* in code RAM: from flash, a frame's handling pushed the block's own code out of the fetch cache, and the block after a
+ * looper press ran 7-9k cycles longer, started up to 20k late (pedal session 25) */
+RAM_CODE void resp_main(void) {
     REG(0xE000ED08u) = 0x4400u;
     uint32_t boots;
     if (ST[0] == MAGIC) {

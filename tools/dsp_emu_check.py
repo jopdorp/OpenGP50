@@ -49,7 +49,7 @@ def main():
     if (a.codec_nack or a.codec_26_nack or a.codec_26_ready is not None) and not a.gp50_raw:
         ap.error("codec NACK fixtures require --gp50-raw")
     if a.gp50_raw:
-        if len(image) != 0xB874 or image[8:12] != b"V105" or gp5tool.check_dsp(image):
+        if len(image) != 0xC348 or image[8:12] != b"V105" or gp5tool.check_dsp(image):
             ap.error("expected a raw GP-50 DSP section")
         sec = image
     else:

@@ -47,7 +47,7 @@
  *  Flash: our journal                 0x163000..0x164FFF, inside the stock app  ours (stock reflash erases it)
  *  Flash: stock data, keep out        0x176000, 0x190000, 0x1F3000, 0x1FF000,   dump
  *                                     0x114000..0x1CFFFF (DSP assets, user IR)
- *  DSP program section 0x63           0xB874 bytes, XIP from 0x4400             dump; longer sections guessed
+ *  DSP program section 0x63           0xC348 bytes, XIP from 0x4400             region as GP-5; stock 0xB874 (dump)
  *  Looper RAM                         0x29000000, 1 MiB (aliased above it); ~18 measured; stock's DSP app sets
  *                                     cycles a read, ~10 a write, any width.    nothing up for it (dump); cause
  *                                     Reads come back one byte late: a byte or  of the late byte unknown

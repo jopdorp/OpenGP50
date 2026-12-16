@@ -91,7 +91,10 @@ static RAM_CODE void lat_block(uint32_t *r, uint32_t dt, int late) {
     if (link_up) {
         lat.hist[h < 6000u ? 0u : h >= 11000u ? 9u : 1u + (h - 6000u) / 625u]++;
         if (dt > lat.hwm) lat.hwm = dt;
-        if (lat_lag + dt > lat.lag_hwm) lat.lag_hwm = lat_lag + dt;
+        if (lat_lag + dt > lat.lag_hwm) {           /* the worst block whole and the one before it: extra[0..31] */
+            lat.lag_hwm = lat_lag + dt;
+            for (uint32_t i = 0; i < LAT_W; i++) lat.extra[i] = lat_rec[lat_cur ^ 1u][i], lat.extra[LAT_W + i] = r[i];
+        }
         if (lat_lag > lat.lag_max) lat.lag_max = lat_lag;
     }
     if (late && link_up) {

@@ -122,7 +122,7 @@ def tiny_gp50_programs():
     template = ROOT / "platform" / "nds32" / "header_a4_ff.bin"
     app[0xA4:0x108] = template.read_bytes() + bytes.fromhex("ff ff ff 00 ff ff dd 9e")
     app[0x108:0x115] = b"GP-50 Open FW"
-    dsp = bytearray(tiny_dsp().ljust(0xB874, b"\xff"))
+    dsp = bytearray(tiny_dsp().ljust(0xC348, b"\xff"))
     dsp[8:12] = b"V105"
     struct.pack_into("<I", dsp, 0x404, 0x4501)
     return app, dsp
