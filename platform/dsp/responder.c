@@ -156,17 +156,23 @@ static void uart_pump(void) {
 #define RX_BUF ((uint8_t *)0x20006C00u)
 #define RX_MAX 512u
 static uint32_t rx_have, rx_got, rx_seen, rx_last;   /* bytes taken in; rx_last: the cycle count when rx_got last moved */
-#if GP5_AUDIO_IRQ >= 2
-/* With the block in the audio interrupt the UART's receive interrupt (uart_rx_irq) fills this ring and only the main
- * loop empties it; while that interrupt is off (before audio.h irq_start, or masked by uart_rx_irq) the main loop reads
- * the FIFO itself. */
+static uint32_t rx_full, rx_flags, rx_offs;   /* reads that found the FIFO full, its status bits seen with bytes, storm offs */
+#if GP5_AUDIO_IRQ >= 2 || (!GP5_AUDIO_IRQ && defined(BOARD_DSP_RX_IRQ))
+#define RX_IRQ
+/* The UART's receive interrupt (uart_rx_irq) fills this ring and only the main loop empties it, with the block in the
+ * audio interrupt or polled: a polled block's longest stretch without a wait on the wire (a load's slot setup) outlasts
+ * the 16-byte FIFO. While that interrupt is off (before irq_start / rx_irq_start, or masked by uart_rx_irq) the main loop
+ * reads the FIFO itself. */
 #define RXR_N 256u
 static uint8_t rxr[RXR_N];
-static volatile uint32_t rxr_in, rxr_out, rx_irq_on, rx_idle;
+static volatile uint32_t rxr_in, rxr_out, rx_irq_on, rx_idle, rxr_lost;
+#define RX_LOST rxr_lost
+#else
+#define RX_LOST 0u
 #endif
 static BOOT void uart_service(void) {
     uart_pump();
-#if GP5_AUDIO_IRQ >= 2
+#ifdef RX_IRQ
     uint32_t by_irq = rx_irq_on;   /* read first: bytes the handler took before it stopped go out before the FIFO's */
     while (rxr_out != rxr_in) {
         if (++rx_got, rx_have < RX_MAX) RX_BUF[rx_have++] = rxr[rxr_out & (RXR_N - 1u)];
@@ -174,7 +180,9 @@ static BOOT void uart_service(void) {
     }
     if (by_irq) return;
 #endif
-    for (uint32_t n = (REG(UART_DSP + 0x0C) >> 4) & 0x1Fu; n; n--) {
+    uint32_t st = REG(UART_DSP + 0x0C), n = (st >> 4) & 0x1Fu;
+    if (n) rx_flags |= st, rx_full += n >= 16u;
+    for (; n; n--) {
         uint8_t b = (uint8_t)REG(UART_DSP + 0x00);
         if (++rx_got, rx_have < RX_MAX) RX_BUF[rx_have++] = b;
         audio_run();
@@ -253,18 +261,23 @@ static __attribute__((noinline)) void audio_run(void) {
 #else
 static void audio_run(void) {}
 #endif
-#if GP5_AUDIO_IRQ >= 2
+#ifdef RX_IRQ
 static __attribute__((section(".data_fast"), noinline)) void uart_rx_irq(void) {
-    uint32_t n = (REG(UART_DSP + 0x0C) >> 4) & 0x1Fu;
-    IRQ_ST[8]++;
-    if (!n && ++rx_idle > 64u) REG(0xE000E180u) = 1u << 8, rx_irq_on = 0;   /* entries with nothing to read: polling */
+    uint32_t st = REG(UART_DSP + 0x0C), n = (st >> 4) & 0x1Fu;
+#if GP5_AUDIO_IRQ
+    IRQ_ST[8]++, IRQ_ST[9] = rxr_lost;
+#endif
+    if (!n && ++rx_idle > 64u) REG(0xE000E180u) = 1u << 8, rx_irq_on = 0, rx_offs++;   /* entries with nothing to read: polling */
+    if (n) rx_flags |= st, rx_full += n >= 16u;
     for (; n; n--) {
         uint8_t b = (uint8_t)REG(UART_DSP + 0x00);
         if (rxr_in - rxr_out < RXR_N) rxr[rxr_in++ & (RXR_N - 1u)] = b;
-        else IRQ_ST[9]++;
+        else rxr_lost++;
         rx_idle = 0;
     }
 }
+#endif
+#if GP5_AUDIO_IRQ >= 2
 static uint32_t hold_t;
 static __attribute__((noinline)) void gp5_hold(void) {
     __asm volatile("msr basepri, %0" :: "r"(0x80u) : "memory");
@@ -435,15 +448,17 @@ static void handle(const uint8_t *p, uint32_t n) {
         send_ack();
         break;
 #endif
-    case 0x7F04: {                    /* DSP load: [cmd][28][cycles last block][worst since boot][late blocks]
-                                         [variables in use, bytes][GP5_LARGE in use, bytes] (1.0: the last two) */
-        uint8_t r[24] = { 0x04, 0x7F, 24, 0 };
+    case 0x7F04: {                    /* DSP load: [cmd][36][cycles last block][worst since boot][late blocks]
+                                         [variables in use, bytes][GP5_LARGE in use, bytes] (1.0: the last two)
+                                         [receive FIFO found full][its status bits seen, counts masked | times the
+                                         receive interrupt went off << 16][bytes the ring had no room for] */
+        uint8_t r[36] = { 0x04, 0x7F, 36, 0 };
         gp5_hold();
-        uint32_t v[5] = { ST[29], ST[30], ST[31], (uint32_t)((uintptr_t)__bss_end - (uintptr_t)__data_start),
-                         (uint32_t)((uintptr_t)__large_end - (uintptr_t)__large_start) };
-        if (n >= 8 && get32(p + 4) == 1u) { ST[30] = 0; ST[31] = 0; }   /* [1]: start the worst and late counts again */
+        uint32_t v[8] = { ST[29], ST[30], ST[31], (uint32_t)((uintptr_t)__bss_end - (uintptr_t)__data_start),
+                         (uint32_t)((uintptr_t)__large_end - (uintptr_t)__large_start), rx_full, (rx_flags & ~0xF9F0u) | rx_offs << 16, RX_LOST };
+        if (n >= 8 && get32(p + 4) == 1u) { ST[30] = 0; ST[31] = 0; rx_full = rx_flags = 0; }   /* [1]: start the worst and late counts again */
         gp5_release();
-        for (uint32_t i = 0; i < 20; i++) r[4 + i] = (uint8_t)(v[i / 4] >> (8 * (i % 4)));
+        for (uint32_t i = 0; i < 32; i++) r[4 + i] = (uint8_t)(v[i / 4] >> (8 * (i % 4)));
         send_frame(r, sizeof r);
 #if BOARD_CODEC_I2C && defined(AUDIO_PASSTHROUGH) && !defined(GP5_LATE_LATCH)
         if (n >= 8 && get32(p + 4) == 2u)
@@ -564,6 +579,12 @@ RAM_CODE void resp_main(void) {
 #endif
 #if GP5_AUDIO_IRQ
     if (audio_on) irq_start();
+#elif defined(RX_IRQ)
+    REG(0xE000E408u) = 0x40u;                     /* the receive interrupt alone; nothing else is enabled */
+    REG(0xE000E280u) = 1u << 8;
+    rx_irq_on = 1;
+    REG(0xE000E100u) = 1u << 8;
+    __asm volatile("cpsie i" ::: "memory");
 #endif
 #endif
     uint8_t *const buf = RX_BUF;
@@ -638,6 +659,10 @@ void (*const vectors[16 + 48])(void) = {
 #endif
     [16 + 33] = audio_irq,
     [16 + 34 ... 16 + 47] = default_handler,
+#elif defined(RX_IRQ)
+    [2 ... 16 + 7] = default_handler,
+    [16 + 8] = uart_rx_irq,
+    [16 + 9 ... 16 + 47] = default_handler,
 #else
     [2 ... 16 + 47] = default_handler,
 #endif

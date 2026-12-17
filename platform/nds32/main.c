@@ -465,9 +465,9 @@ static void host_dsp_cmd(void)
         /* load and memory of both processors (1.0): 7E 14 [1 = then start the worst values again] -> 7E 14 1
          * <15 u32: control: cycles per block, audio link handler last, worst, main loop longest pass, RAM used, RAM total;
          *  DSP answered (1/0), cycles per block, last, worst, late blocks, variables used, variables total,
-         *  GP5_LARGE used, GP5_LARGE total> */
-        uint8_t rep[28];
-        uint32_t v[15], k;
+         *  GP5_LARGE used, GP5_LARGE total, DSP receive FIFO found full, its status bits | interrupt offs << 16, bytes its ring lost> */
+        uint8_t rep[40];
+        uint32_t v[18], k;
         static const uint8_t reset_dsp[6] = { 8, 0, 1, 0, 0, 0 };   /* [len u16][1]: the payload's own length first */
         int reset = proto_req_len == 3 && proto_req[2] == 1;
 #if BOARD_CODEC_I2C                              /* [2]: the DSP logs its codec status (gp50_audio.h) */
@@ -483,9 +483,10 @@ static void host_dsp_cmd(void)
         v[6] = got >= 16u; v[7] = 191900000u / GP5_SAMPLE_RATE * 64u;
         for (k = 0; k < 3; k++) v[8 + k] = got >= 16u ? (uint32_t)(rep[4 + 4 * k] | rep[5 + 4 * k] << 8 | rep[6 + 4 * k] << 16 | (uint32_t)rep[7 + 4 * k] << 24) : 0u;
         for (k = 0; k < 2; k++) v[11 + 2 * k] = got >= 24u ? (uint32_t)(rep[16 + 4 * k] | rep[17 + 4 * k] << 8 | rep[18 + 4 * k] << 16 | (uint32_t)rep[19 + 4 * k] << 24) : 0u;
+        for (k = 0; k < 3; k++) v[15 + k] = got >= 36u ? (uint32_t)(rep[24 + 4 * k] | rep[25 + 4 * k] << 8 | rep[26 + 4 * k] << 16 | (uint32_t)rep[27 + 4 * k] << 24) : 0u;
         v[12] = 19968u; v[14] = 124928u;
         pl[2] = 1; n = 3;
-        for (k = 0; k < 15; k++) for (i = 0; i < 4; i++) pl[n++] = (uint8_t)(v[k] >> (8 * i));
+        for (k = 0; k < 18; k++) for (i = 0; i < 4; i++) pl[n++] = (uint8_t)(v[k] >> (8 * i));
         if (reset) { gp5_link_worst = 0; loop_worst = 0; }
     } else if (proto_req[1] == 0x19 && (proto_req_len == 2 || proto_req_len == 3)) {
         /* USB audio (1.0): 7E 19 [0 = the pedal's own sound off while the computer plays, 1 = on] -> 7E 19 1 <direct

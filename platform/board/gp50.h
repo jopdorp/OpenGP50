@@ -131,6 +131,7 @@
 /* DSP */
 #define BOARD_DSP_IMPL "gp50_audio.h"
 #define BOARD_DSP_UART 0x40006000u
+#define BOARD_DSP_RX_IRQ              /* its receive interrupt is IRQ8 (responder.c uart_rx_irq) */
 #define BOARD_CODEC_I2C 1             /* the DSP sets the codecs up and logs their NACKs (7E 14 2) */
 #define BOARD_CAPTURE 1               /* debug capture, 7E 1D..1F (tools/gp50_capture.py) */
 #define BOARD_CODEC_ADC 0x26          /* ES7243 wire address (7-bit 0x13) */
