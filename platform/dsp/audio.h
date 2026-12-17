@@ -388,7 +388,7 @@ static void link_take(void) {
     if (link_taken) return;
     link_taken = 1;
     const volatile uint8_t *r = (const volatile uint8_t *)rx_at;    /* the DMA's busy bit clears after a byte: wait */
-    uint32_t t0 = REG(0xE0001004u), o = 0;                          /* for the control processor's word after its last */
+    uint32_t o = 0;                                                  /* for the control processor's word after its last */
     for (;; o = o < LINK_PAD ? o + 1u : 0u) {
         const volatile uint8_t *w = r + o + 4u + 4u * LINK_T;
         if (((uint32_t)w[0] | (uint32_t)w[1] << 8 | (uint32_t)w[2] << 16 | (uint32_t)w[3] << 24) == ~LINK_SYNC_N) break;
