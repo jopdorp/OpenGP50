@@ -382,7 +382,7 @@ static uint8_t link_taken;
  * firmware reads them where the DMA put them instead of a byte copy. link_in_place 0 (latch [all ones - 2]) receives
  * at RAW_RX as before: words that land off a word boundary are copied byte by byte. */
 static uint32_t link_in_place = 3u;            /* the shift mask: 3 on, 0 off */
-static uint32_t rx_at = RAW_RX, link_in = LINK_IN;
+static uint32_t rx_at = RAW_RX, link_in = LINK_IN, link_t0;
 static void spi1_take(void);
 static void link_take(void) {
     if (link_taken) return;
@@ -392,7 +392,10 @@ static void link_take(void) {
     for (;; o = o < LINK_PAD ? o + 1u : 0u) {
         const volatile uint8_t *w = r + o + 4u + 4u * LINK_T;
         if (((uint32_t)w[0] | (uint32_t)w[1] << 8 | (uint32_t)w[2] << 16 | (uint32_t)w[3] << 24) == ~LINK_SYNC_N) break;
-        if (REG(0xE0001004u) - t0 > 191900000u / GP5_SAMPLE_RATE * GP5_BLOCK) { ST[32]++; link_clean = 0; break; }
+        /* not in by the exchange's wire time and a quarter from its start: the control processor missed it (it re-arms
+         * after its on_block, so exchanges closer than that, as blocks catching up come, are lost); waiting longer only
+         * made each catching-up block a whole period longer, and the DSP never caught up (Yngwie, 2026-12-17) */
+        if (REG(0xE0001004u) - link_t0 > LINK_N * 20u * (REG(SPI1 + 0x04) >> 16 & 0xFu)) { ST[32]++; link_clean = 0; break; }
         BLOCK_UART();                                               /* the command link meanwhile (responder.c) */
     }
     spi1_take();
@@ -401,7 +404,6 @@ __attribute__((unused)) static const int32_t *gp5_link_in(void) { link_take(); r
 /* The words before word `at` of this block's exchange as soon as word `at` reads `tag`, without waiting for the rest
  * (a series stage on the control processor puts its answer first): copied into LINK_IN, 0 when they are not in by the
  * time the wire brings that many bytes, plus a quarter. The DMA writes the bytes in order as they arrive. */
-static uint32_t link_t0;
 __attribute__((unused)) static const int32_t *gp5_link_head(uint32_t at, uint32_t tag) {
     const volatile uint8_t *r = (const volatile uint8_t *)rx_at;
     const uint32_t wait = (LINK_PAD + 8u + 4u * at) * 240u;     /* 192 DSP cycles a byte at stock's clock, + 1/4 */
