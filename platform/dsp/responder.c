@@ -155,7 +155,7 @@ static void uart_pump(void) {
  * (audio.h): a 32-sample block that waits for its exchange outlasts the 16-byte receive FIFO at 460800 baud. */
 #define RX_BUF ((uint8_t *)0x20006C00u)
 #define RX_MAX 512u
-static uint32_t rx_have, rx_seen, rx_last;   /* rx_last: the cycle count when rx_have last changed */
+static uint32_t rx_have, rx_got, rx_seen, rx_last;   /* bytes taken in; rx_last: the cycle count when rx_got last moved */
 #if GP5_AUDIO_IRQ >= 2
 /* With the block in the audio interrupt the UART's receive interrupt (uart_rx_irq) fills this ring and only the main
  * loop empties it; while that interrupt is off (before audio.h irq_start, or masked by uart_rx_irq) the main loop reads
@@ -169,14 +169,14 @@ static BOOT void uart_service(void) {
 #if GP5_AUDIO_IRQ >= 2
     uint32_t by_irq = rx_irq_on;   /* read first: bytes the handler took before it stopped go out before the FIFO's */
     while (rxr_out != rxr_in) {
-        if (rx_have < RX_MAX) RX_BUF[rx_have++] = rxr[rxr_out & (RXR_N - 1u)];
+        if (++rx_got, rx_have < RX_MAX) RX_BUF[rx_have++] = rxr[rxr_out & (RXR_N - 1u)];
         rxr_out++;
     }
     if (by_irq) return;
 #endif
     for (uint32_t n = (REG(UART_DSP + 0x0C) >> 4) & 0x1Fu; n; n--) {
         uint8_t b = (uint8_t)REG(UART_DSP + 0x00);
-        if (rx_have < RX_MAX) RX_BUF[rx_have++] = b;
+        if (++rx_got, rx_have < RX_MAX) RX_BUF[rx_have++] = b;
         audio_run();
     }
 }
@@ -575,12 +575,12 @@ RAM_CODE void resp_main(void) {
         audio_run();
         uart_service();
         if (REG(0xE000E010u) & 0x10000u) send_report();
+        if (rx_got != rx_seen) rx_seen = rx_got, rx_last = REG(0xE0001004u);
         while (rx_have >= 4u) {
             uint32_t len = (uint32_t)buf[1] | ((uint32_t)buf[2] << 8);
-            /* a frame still short 20 ms after the last byte never comes whole: a lost byte left a false header (a cab
-             * SLOT's slot, token, on, engine read as one), which the control CPU's resends would only feed */
-            if (rx_have != rx_seen) rx_seen = rx_have, rx_last = REG(0xE0001004u);
-            int stale = rx_have < len && REG(0xE0001004u) - rx_last > 192000000u / 50u;
+            /* a frame still short 20 ms after the last byte (none since, this pass either) never comes whole: a lost
+             * byte left a false header (a cab SLOT's slot, token, on, engine read as one), which resends only feed */
+            int stale = rx_have < len && rx_got == rx_seen && REG(0xE0001004u) - rx_last > 192000000u / 50u;
             if (stale || len < 6u || len > RX_MAX || buf[3] != 0x01u) {
                 for (uint32_t k = 1; k < rx_have; k++) {
                     buf[k - 1] = buf[k];
