@@ -155,7 +155,7 @@ static void uart_pump(void) {
  * (audio.h): a 32-sample block that waits for its exchange outlasts the 16-byte receive FIFO at 460800 baud. */
 #define RX_BUF ((uint8_t *)0x20006C00u)
 #define RX_MAX 512u
-static uint32_t rx_have;
+static uint32_t rx_have, rx_seen, rx_last;   /* rx_last: the cycle count when rx_have last changed */
 #if GP5_AUDIO_IRQ >= 2
 /* With the block in the audio interrupt the UART's receive interrupt (uart_rx_irq) fills this ring and only the main
  * loop empties it; while that interrupt is off (before audio.h irq_start, or masked by uart_rx_irq) the main loop reads
@@ -577,7 +577,11 @@ RAM_CODE void resp_main(void) {
         if (REG(0xE000E010u) & 0x10000u) send_report();
         while (rx_have >= 4u) {
             uint32_t len = (uint32_t)buf[1] | ((uint32_t)buf[2] << 8);
-            if (len < 6u || len > RX_MAX || buf[3] != 0x01u) {
+            /* a frame still short 20 ms after the last byte never comes whole: a lost byte left a false header (a cab
+             * SLOT's slot, token, on, engine read as one), which the control CPU's resends would only feed */
+            if (rx_have != rx_seen) rx_seen = rx_have, rx_last = REG(0xE0001004u);
+            int stale = rx_have < len && REG(0xE0001004u) - rx_last > 192000000u / 50u;
+            if (stale || len < 6u || len > RX_MAX || buf[3] != 0x01u) {
                 for (uint32_t k = 1; k < rx_have; k++) {
                     buf[k - 1] = buf[k];
                     if (!(k & 63u)) audio_run();
