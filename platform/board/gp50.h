@@ -78,8 +78,10 @@
 #define BOARD_USB_MIDI "GP-50 Open MIDI"
 #define BOARD_CTL_IMPL "board_gp50.h"
 
+#ifndef GP5_SCREEN_W                      /* the simulator may try another panel size */
 #define GP5_SCREEN_W 160
 #define GP5_SCREEN_H 128
+#endif
 #define BOARD_LCD_DC  GP5_PIN(7)
 #define BOARD_LCD_CS  GP5_PIN(16)
 #define BOARD_LCD_RST GP5_PIN(6)     /* port B */
