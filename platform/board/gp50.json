@@ -1,0 +1,22 @@
+{
+  "id": "gp50", "name": "Valeton GP-50",
+  "screen": { "w": 160, "h": 128, "colour": "rgb565-swapped" },
+  "jacks": { "in": ["in"], "out": ["out_l", "out_r"] },
+  "midi": ["usb"],
+  "power": ["global", "save"],
+  "controls": [
+    { "id": "fs_a",   "kind": "footswitch",   "label": "A",      "emu": "foot", "light": "ring_a" },
+    { "id": "fs_b",   "kind": "footswitch",   "label": "B",      "emu": "fs2",  "light": "ring_b" },
+    { "id": "para",   "kind": "push_encoder", "label": "PARA" },
+    { "id": "left",   "kind": "endless_knob", "label": "L" },
+    { "id": "middle", "kind": "endless_knob", "label": "M" },
+    { "id": "right",  "kind": "endless_knob", "label": "R" },
+    { "id": "drum",   "kind": "key",          "label": "DRUM" },
+    { "id": "exit",   "kind": "key",          "label": "EXIT" },
+    { "id": "global", "kind": "key",          "label": "GLOBAL" },
+    { "id": "save",   "kind": "key",          "label": "SAVE" },
+    { "id": "exp",    "kind": "expression",   "label": "EXP/FS", "lines": ["tip", "ring"] },
+    { "id": "ring_a", "kind": "light",        "label": "A", "colours": "rgb" },
+    { "id": "ring_b", "kind": "light",        "label": "B", "colours": "rgb" }
+  ]
+}
