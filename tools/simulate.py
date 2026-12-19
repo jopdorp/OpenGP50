@@ -33,7 +33,7 @@ blocks, fw_tick every 10 ms, the PARA hold at 0.6 s, the audio link's words thre
 pedal's maths code compiled for the computer; cycle counts are not simulated (gp5_link.py status on the pedal).
 Needs a C compiler (cc); Pillow for PNG screens (else they stay .ppm).
 """
-import argparse, array, math, os, pathlib, re, shlex, struct, subprocess, sys, tempfile, wave
+import argparse, array, json, math, os, pathlib, re, shlex, struct, subprocess, sys, tempfile, wave
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -122,6 +122,10 @@ def build(fw, m, d, check=False, gp50=False, live=False):
     flags = manifest.flags(m, fw) + (["-DGP50_BOARD=1"] if gp50 else [])
     if os.environ.get("GP5_SIM_SCREEN"):           # WxH: another panel size on the GP-50 board, simulator only
         flags += [f"-DGP5_SCREEN_{k}={v}" for k, v in zip("WH", os.environ["GP5_SIM_SCREEN"].split("x"))]
+    if os.environ.get("GP5_SIM_PEDAL"):            # another pedal (board/<id>.json): its panel size and the firmware's hints for it
+        pedal = os.environ["GP5_SIM_PEDAL"]
+        screen = json.loads((plat / f"board/{pedal}.json").read_text())["screen"]
+        flags += [f"-DGP5_SCREEN_W={screen['w']}", f"-DGP5_SCREEN_H={screen['h']}", f'-DPEDAL_HINTS="hints/{pedal}.h"']
     sources, libraries = [], []
     if live:
         try:

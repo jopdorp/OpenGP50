@@ -1,0 +1,21 @@
+{
+  "id": "blackbox", "name": "M-VAVE BlackBox",
+  "screen": { "w": 240, "h": 240, "colour": "rgb565" },
+  "jacks": { "in": ["in"], "out": ["out_l", "out_r"] },
+  "midi": ["usb"],
+  "power": [],
+  "controls": [
+    { "id": "fs_1",   "kind": "footswitch",   "label": "1" },
+    { "id": "fs_2",   "kind": "footswitch",   "label": "2" },
+    { "id": "para",   "kind": "push_encoder", "label": "PARA" },
+    { "id": "master", "kind": "analog_knob",  "label": "MASTER", "volume": true },
+    { "id": "fx",     "kind": "key", "label": "FX" },
+    { "id": "amp",    "kind": "key", "label": "AMP" },
+    { "id": "mod",    "kind": "key", "label": "MOD" },
+    { "id": "dly",    "kind": "key", "label": "DLY" },
+    { "id": "rev",    "kind": "key", "label": "REV" },
+    { "id": "cab",    "kind": "key", "label": "CAB" },
+    { "id": "home",   "kind": "key", "label": "HOME" }
+  ]
+}
+

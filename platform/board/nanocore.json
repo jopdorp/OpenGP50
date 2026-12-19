@@ -1,0 +1,13 @@
+{
+  "id": "nanocore", "name": "LIVTRA Nanocore",
+  "screen": { "w": 320, "h": 240, "colour": "rgb565" },
+  "jacks": { "in": ["in"], "out": ["line", "phones_l", "phones_r"] },
+  "midi": ["usb", "ble"],
+  "power": ["power"],
+  "controls": [
+    { "id": "master",   "kind": "push_encoder", "label": "MASTER" },
+    { "id": "selector", "kind": "push_encoder", "label": "SELECTOR" },
+    { "id": "power",    "kind": "key",          "label": "POWER" }
+  ]
+}
+
