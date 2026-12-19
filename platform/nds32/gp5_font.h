@@ -39,6 +39,9 @@ int gp5_text_width(const gp5_font_t *f, const char *s);
  * the buffer is clipped. Returns the x after the last character. */
 int gp5_draw_text(uint16_t *buf, unsigned w, unsigned h, int x, int y, const gp5_font_t *f, const char *s,
                   uint32_t fg);
+/* The same, every pixel of the font drawn as k x k: text larger than the largest font. */
+int gp5_draw_text_scaled(uint16_t *buf, unsigned w, unsigned h, int x, int y, const gp5_font_t *f, const char *s,
+                         uint32_t fg, unsigned k);
 
 /* Draw s straight onto the screen: a strip of the line's height and the text's width is filled with bg, the
  * text drawn in fg, and sent. x, y = top left on the 160 x 80 screen; clipped at its edges. Returns the width. */

@@ -41,35 +41,44 @@ int gp5_text_width(const gp5_font_t *f, const char *s)
     return w;
 }
 
-int gp5_draw_text(uint16_t *buf, unsigned w, unsigned h, int x, int y, const gp5_font_t *f, const char *s,
-                  uint32_t fg)
+int gp5_draw_text_scaled(uint16_t *buf, unsigned w, unsigned h, int x, int y, const gp5_font_t *f, const char *s,
+                         uint32_t fg, unsigned k)
 {
     unsigned fr = (fg >> 16) & 255u, fgg = (fg >> 8) & 255u, fb = fg & 255u;
     for (; *s; s++) {
         const gp5_glyph_t *g = glyph(f, *s);
         const uint8_t *d = f->data + g->off;
-        int gx = x + g->left;
-        unsigned i, j;
-        if (gx < (int)w && gx + g->w > 0)
-            for (j = 0; j < g->rows; j++) {
-                int py = y + (int)g->top + (int)j;
+        int gx = x + (int)k * g->left;
+        unsigned i, j, u;
+        if (gx < (int)w && gx + (int)(k * g->w) > 0)
+            for (j = 0; j < k * g->rows; j++) {
+                int py = y + (int)(k * g->top + j);
+                unsigned row = j / k * g->w;
                 if (py < 0 || py >= (int)h) continue;
                 for (i = 0; i < g->w; i++) {
-                    unsigned k = j * g->w + i, a = (k & 1u) ? d[k >> 1] & 15u : d[k >> 1] >> 4;
-                    int px = gx + (int)i;
-                    uint16_t *p;
-                    unsigned r, gg, b;
-                    if (!a || px < 0 || px >= (int)w) continue;
-                    p = &buf[(unsigned)py * w + (unsigned)px];
-                    if (a == 15u) { *p = pack(fr, fgg, fb); continue; }
-                    unpack(*p, &r, &gg, &b);
-                    *p = pack(r + ((int)fr - (int)r) * (int)a / 15, gg + ((int)fgg - (int)gg) * (int)a / 15,
-                              b + ((int)fb - (int)b) * (int)a / 15);
+                    unsigned n = row + i, a = (n & 1u) ? d[n >> 1] & 15u : d[n >> 1] >> 4;
+                    for (u = 0; u < k; u++) {
+                        int px = gx + (int)(k * i + u);
+                        uint16_t *p;
+                        unsigned r, gg, b;
+                        if (!a || px < 0 || px >= (int)w) continue;
+                        p = &buf[(unsigned)py * w + (unsigned)px];
+                        if (a == 15u) { *p = pack(fr, fgg, fb); continue; }
+                        unpack(*p, &r, &gg, &b);
+                        *p = pack(r + ((int)fr - (int)r) * (int)a / 15, gg + ((int)fgg - (int)gg) * (int)a / 15,
+                                  b + ((int)fb - (int)b) * (int)a / 15);
+                    }
                 }
             }
-        x += g->adv;
+        x += (int)k * g->adv;
     }
     return x;
+}
+
+int gp5_draw_text(uint16_t *buf, unsigned w, unsigned h, int x, int y, const gp5_font_t *f, const char *s,
+                  uint32_t fg)
+{
+    return gp5_draw_text_scaled(buf, w, h, x, y, f, s, fg, 1u);
 }
 
 #define STRIP_H 40u

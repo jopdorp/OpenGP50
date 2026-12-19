@@ -120,6 +120,8 @@ def events(script, names, choices, shown, gp50=False):
 def build(fw, m, d, check=False, gp50=False, live=False):
     plat = ROOT / "platform"
     flags = manifest.flags(m, fw) + (["-DGP50_BOARD=1"] if gp50 else [])
+    if os.environ.get("GP5_SIM_SCREEN"):           # WxH: another panel size on the GP-50 board, simulator only
+        flags += [f"-DGP5_SCREEN_{k}={v}" for k, v in zip("WH", os.environ["GP5_SIM_SCREEN"].split("x"))]
     sources, libraries = [], []
     if live:
         try:
