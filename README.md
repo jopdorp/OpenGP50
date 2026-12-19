@@ -1,28 +1,35 @@
 <p align="center">
-  <img src="docs/assets/opengp5-banner.webp" alt="OpenGP5: an open firmware platform for the Valeton GP-5 guitar pedal" width="100%">
+  <img src="docs/assets/opengp5-banner.webp" alt="The OpenGP5 banner, from the project OpenGP50 was forked from" width="100%">
 </p>
 
-<p align="center"><b>Open firmware for the Valeton GP-5 guitar pedal, written from scratch, and a framework for writing your own.</b></p>
+<p align="center"><b>OpenGP50: open firmware for the Valeton GP-50 and GP-5 guitar pedals, written from scratch, and a framework for writing your own.</b></p>
 
 <p align="center">
-  <a href="https://github.com/OpenGP5/OpenGP5/releases"><img alt="Version 1.1.0" src="https://img.shields.io/badge/version-1.1.0-3cc0c1?style=flat-square"></a>
   <img alt="Builds on macOS, Linux and Windows" src="https://img.shields.io/badge/builds%20on-macOS%20%7C%20Linux%20%7C%20Windows-5b6b7b?style=flat-square">
   <a href="LICENSE"><img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-3ee8b5?style=flat-square"></a>
 </p>
 
-<p align="center">
-  <a href="https://opengp5.github.io/"><b>Documentation</b></a> ·
-  <a href="https://opengp5.github.io/docs/get-started/"><b>Get started</b></a> ·
-  <a href="https://opengp5.github.io/flasher/"><b>Flash from your browser</b></a> ·
-  <a href="https://opengp5.github.io/docs/platform/first-effect/"><b>Your first effect</b></a> ·
-  <a href="https://github.com/OpenGP5/OpenGP5/issues">Report a problem</a>
-</p>
-
 ---
 
-**OpenGP5** replaces the GP-5's software on both of its processors with code written from scratch, and gives you
+**OpenGP50** replaces the pedal's software on both of its processors with code written from scratch, and gives you
 a small framework for writing your own: your sound, your screen, your controls, flashed over USB. Nothing in it
 comes from Valeton or the chip vendor, and you can always go back to Valeton's firmware.
+
+OpenGP50 began as a fork of [OpenGP5](https://github.com/OpenGP5/OpenGP5), open firmware for the GP-5, and now goes
+its own way. Thanks to the OpenGP5 authors: the platform, the GP-5 build and most of this page are theirs. The links
+to opengp5.github.io below are their documentation and tools, written for the GP-5. This project has no releases of
+its own yet, and is not affiliated with or endorsed by Valeton.
+
+## GP-50
+
+The GP-50 port is experimental and lives on `main`: board support in `platform/board/gp50.h` and
+`platform/nds32/board_gp50.c`, the build with `platform/build_firmware.sh --gp50-package <firmware>`, and flashing
+through the factory USB loader with `tools/gp50_flash.py` (Linux). On the GP-50 the firmware shows up as a USB-MIDI
+device; USB audio is in bench builds only (`GP50_USB_AUDIO=1`). `tools/gp50_bench/` builds packages that play a
+[LiveWDF](https://github.com/Yahiake/LiveWDF) model on the pedal. What is known about the hardware and what is
+still unverified: [docs/platform/gp50-port.md](docs/platform/gp50-port.md).
+
+Everything below is about the GP-5, as OpenGP5 wrote it.
 
 > [!NOTE]
 > **Before you flash.** OpenGP5 has run on several GP-5s. Some pedals have a fault in the DSP's updater that can stop a
@@ -204,5 +211,5 @@ Everything is on **[opengp5.github.io](https://opengp5.github.io/)**:
 
 MIT (`LICENSE`). Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-Not affiliated with or endorsed by Valeton. "Valeton" and "GP-5" are Valeton's trademarks, used only to say which
-pedal this runs on.
+Not affiliated with or endorsed by Valeton. "Valeton", "GP-50" and "GP-5" are Valeton's trademarks, used only to say
+which pedals this runs on.
